@@ -8883,6 +8883,40 @@ struct test_flash_attn_ext : public test_case {
     }
 };
 
+struct test_flash_attn_ext_f32_acc : public test_flash_attn_ext {
+    test_flash_attn_ext_f32_acc() : test_flash_attn_ext(64, 64, 1, {1, 1}, 256, 1, false, false) {}
+
+    std::string vars() override {
+        return test_flash_attn_ext::vars() + ",f32_value_accumulation";
+    }
+
+    void initialize_tensors(ggml_context * ctx) override {
+        test_flash_attn_ext::initialize_tensors(ctx);
+        ggml_tensor * q = ggml_get_tensor(ctx, "q");
+        ggml_backend_tensor_memset(q, 0, 0, ggml_nbytes(q));
+        ggml_tensor * v = ggml_get_tensor(ctx, "v");
+        // All scores are zero. F16 loses the unit between the two large values.
+        std::vector<ggml_fp16_t> values(ggml_nelements(v), 0);
+        std::fill_n(values.begin(),         hsv, ggml_fp32_to_fp16(2048.0f));
+        std::fill_n(values.begin() + hsv,   hsv, ggml_fp32_to_fp16(1.0f));
+        std::fill_n(values.begin() + 2*hsv, hsv, ggml_fp32_to_fp16(-2048.0f));
+        ggml_backend_tensor_set(v, values.data(), 0, values.size()*sizeof(values[0]));
+    }
+
+    double err(const float * a, const float * b, size_t n) override {
+        if (n != (size_t) hsv) {
+            return test_case::err(a, b, n);
+        }
+        const float expected = 1.0f/kv;
+        for (size_t i = 0; i < n; ++i) {
+            if (fabsf(a[i] - expected) > 1e-6f || fabsf(b[i] - expected) > 1e-6f) {
+                return 1.0;
+            }
+        }
+        return 0.0;
+    }
+};
+
 // large Q values, so the online softmax has to rescale the partial results
 struct test_flash_attn_ext_large_logits : public test_flash_attn_ext {
     static constexpr int q_range = 20;
@@ -12648,6 +12682,8 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
     test_cases.emplace_back(new test_flash_attn_ext(192, 128, 4, { 8, 1}, 512, 75, true, false, 0, 0, GGML_PREC_F32, GGML_TYPE_BF16, GGML_TYPE_BF16));
     test_cases.emplace_back(new test_flash_attn_ext(512, 512, 4, { 4, 1}, 512, 75, true, false, 0, 0, GGML_PREC_F32, GGML_TYPE_BF16, GGML_TYPE_BF16));
     test_cases.emplace_back(new test_flash_attn_ext(576, 512, 4, { 4, 1}, 512, 75, true, false, 0, 0, GGML_PREC_F32, GGML_TYPE_BF16, GGML_TYPE_BF16, {0, 1, 2, 3}, true, true));
+
+    test_cases.emplace_back(new test_flash_attn_ext_f32_acc());
 
     // FLASH_ATTN_EXT: large logits
     test_cases.emplace_back(new test_flash_attn_ext_large_logits( 64,  64, 16, {4, 1}, 1024, 75, true, false, 0, 0, GGML_PREC_F32, GGML_TYPE_F16, GGML_TYPE_F16));
