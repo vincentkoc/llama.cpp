@@ -887,6 +887,24 @@ static void test_filters(testing & t) {
         "hello jinja"
     );
 
+    test_template(t, "replace count 0 is a no-op",
+        "{{ 'hello world'|replace('world', 'llama', 0) }}",
+        json::object(),
+        "hello world"
+    );
+
+    test_template(t, "replace count 0 with empty old",
+        "{{ 'abc'|replace('', '-', 0) }}",
+        json::object(),
+        "abc"
+    );
+
+    test_template(t, "replace count negative replaces all",
+        "{{ 'banana'|replace('a', 'X', -1) }}",
+        json::object(),
+        "bXnXnX"
+    );
+
     test_template(t, "length (count alias) list",
         "{{ items|count }}",
         {{"items", json::array({1, 2, 3})}},
@@ -2038,6 +2056,12 @@ static void test_string_methods(testing & t) {
         "bXnXna"
     );
 
+    test_template(t, "string.replace() count 0 is a no-op",
+        "{{ 'hello world'.replace('world', 'llama', 0) }}",
+        json::object(),
+        "hello world"
+    );
+
     test_template(t, "string.format() auto numbering",
         "{{ '<{}|{}>'.format(s, 42) }}",
         {{"s", "hello"}},
@@ -2982,6 +3006,18 @@ static void test_string_parts(testing & t) {
         const std::string bytes = "\xc0\xaf\xed\xa0\x80\xf4\x90\x80\x80";
         const auto reversed = render("{{ s[::-1] }}", {{"s", bytes}});
         t.assert_true("raw bytes reverse individually", reversed.str() == std::string(bytes.rbegin(), bytes.rend()));
+    });
+
+    t.test("replace with zero count keeps string parts", [](testing & t) {
+        const json vars = {{"left", "A"}, {"right", "B"}};
+        for (const char * tmpl : {"{{ (left + '-' + right).replace('-', '/', 0) }}", "{{ (left + '-' + right)|replace('', 'X', 0) }}"}) {
+            const auto res = render(tmpl, vars);
+            if (t.assert_true("three parts", res.parts.size() == 3)) {
+                t.assert_true("left input", res.parts[0].val == "A" && res.parts[0].is_input);
+                t.assert_true("separator", res.parts[1].val == "-" && !res.parts[1].is_input);
+                t.assert_true("right input", res.parts[2].val == "B" && res.parts[2].is_input);
+            }
+        }
     });
 
     t.test("merge joins only the neighbours with the same type", [](testing & t) {

@@ -887,13 +887,16 @@ const func_builtins & value_string_t::get_builtins() const {
         }},
         {"replace", [](const func_args & args) -> value {
             args.ensure_vals<value_string, value_string, value_string, value_int>(true, true, true, false);
-            std::string str = args.get_pos(0)->as_string().str();
-            std::string old_str = args.get_pos(1)->as_string().str();
-            std::string new_str = args.get_pos(2)->as_string().str();
-            int64_t count = args.count() > 3 ? args.get_pos(3)->as_int() : -1;
+            const int64_t count = args.count() > 3 ? args.get_pos(3)->as_int() : -1;
+            if (count == 0) {
+                return mk_val<value_string>(args.get_pos(0)->as_string());
+            }
             if (count > 0) {
                 throw not_implemented_exception("String replace with count argument not implemented");
             }
+            std::string str = args.get_pos(0)->as_string().str();
+            std::string old_str = args.get_pos(1)->as_string().str();
+            std::string new_str = args.get_pos(2)->as_string().str();
             if (old_str != new_str) {
                 size_t pos = 0;
                 if (old_str.empty()) {
