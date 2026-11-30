@@ -208,14 +208,42 @@ value binary_expression::execute_impl(context & ctx) const {
             JJ_DEBUG("Division operation: %f / %f", a, b);
             return mk_val<value_float>(a / b);
         } else if (op.value == "%") {
-            double rem = std::fmod(a, b);
-            JJ_DEBUG("Modulo operation: %f %% %f = %f", a, b, rem);
-            bool is_float = is_val<value_float>(left_val) || is_val<value_float>(right_val);
-            if (is_float) {
-                return mk_val<value_float>(rem);
-            } else {
-                return mk_val<value_int>(static_cast<int64_t>(rem));
+            // python semantics: result has the sign of the divisor
+            if (is_val<value_int>(left_val) && is_val<value_int>(right_val)) {
+                const int64_t x = left_val->as_int();
+                const int64_t y = right_val->as_int();
+                if (y == 0) {
+                    throw std::runtime_error("integer modulo by zero");
+                }
+                if (y == -1) {
+                    // INT64_MIN % -1 is UB
+                    return mk_val<value_int>(0);
+                }
+                int64_t r = x % y;
+                if (r != 0 && (r < 0) != (y < 0)) {
+                    r += y;
+                }
+                return mk_val<value_int>(r);
             }
+            if (is_val<value_int>(left_val)) {
+                a = static_cast<double>(left_val->as_int());
+            }
+            if (is_val<value_int>(right_val)) {
+                b = static_cast<double>(right_val->as_int());
+            }
+            if (b == 0.0) {
+                throw std::runtime_error("float modulo by zero");
+            }
+            double rem = std::fmod(a, b);
+            if (rem != 0) {
+                if ((rem < 0) != (b < 0)) {
+                    rem += b;
+                }
+            } else {
+                rem = std::copysign(0.0, b);
+            }
+            JJ_DEBUG("Modulo operation: %f %% %f = %f", a, b, rem);
+            return mk_val<value_float>(rem);
         } else if (op.value == "<") {
             JJ_DEBUG("Comparison operation: %f < %f is %d", a, b, a < b);
             return mk_val<value_bool>(a < b);
