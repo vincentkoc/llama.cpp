@@ -5203,6 +5203,7 @@ bool server_context::load_model(common_params & params) {
 void server_context::start_loop() {
     auto & params = impl->params_base;
     impl->queue_tasks.start_loop(params.sleep_idle_seconds * 1000);
+    impl->queue_results.terminate();
 }
 
 void server_context::terminate() {
