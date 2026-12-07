@@ -600,8 +600,54 @@ static bool test_mock_grouping() {
     return true;
 }
 
+static bool test_mock_empty_async_get() {
+    ggml_context_ptr ctx(ggml_init({ggml_tensor_overhead() + 1024, nullptr, true}));
+    if (!ctx) {
+        return false;
+    }
+    std::vector<ggml_tensor *> tensors;
+    ggml_backend_buffer_ptr buf = alloc_tensors(ctx.get(), mock_buft(), { 1 }, tensors);
+    if (!buf) {
+        return false;
+    }
+
+    ggml_tensor * tensor = tensors[0];
+    const float value = 42.0f;
+    ggml_backend_tensor_set(tensor, &value, 0, sizeof(value));
+
+    for (bool with_hook : { false, true }) {
+        struct counts {
+            int sync;
+            int get;
+        } calls = {};
+        ggml_backend backend = {};
+        backend.context = &calls;
+        backend.iface.synchronize = [](ggml_backend_t b) {
+            static_cast<counts *>(b->context)->sync++;
+        };
+        if (with_hook) {
+            backend.iface.get_tensor_async = [](ggml_backend_t b, const ggml_tensor * t, void * data, size_t offset, size_t size) {
+                static_cast<counts *>(b->context)->get++;
+                ggml_backend_tensor_get(t, data, offset, size);
+            };
+        }
+
+        float out = -1.0f;
+        ggml_backend_tensor_get_async(&backend, tensor, &out, 0, 0);
+        if (calls.sync != 0 || calls.get != 0 || out != -1.0f) {
+            return false;
+        }
+        ggml_backend_tensor_get_async(&backend, tensor, &out, 0, sizeof(out));
+        if (calls.sync != !with_hook || calls.get != with_hook || out != value) {
+            return false;
+        }
+    }
+    return true;
+}
+
 static bool test_mock() {
     return
+        test_mock_empty_async_get() &&
         test_mock_set_get_n(true)  &&
         test_mock_set_get_n(false) &&
         test_mock_copy_n(true)     &&
