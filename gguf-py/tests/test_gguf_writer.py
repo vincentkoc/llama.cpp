@@ -3,7 +3,7 @@ import sys
 import numpy as np
 import pytest
 
-from gguf import GGUF_DEFAULT_ALIGNMENT, GGUFReader, GGUFWriter, Keys
+from gguf import GGUF_DEFAULT_ALIGNMENT, GGUFEndian, GGUFReader, GGUFValueType, GGUFWriter, Keys
 from gguf.scripts import gguf_new_metadata
 
 
@@ -63,6 +63,31 @@ def test_new_metadata_alignment(tmp_path, monkeypatch, remove_alignment):
     assert [t.data_offset - reader.data_offset for t in reader.tensors] == [0, alignment]
     for tensor, values in zip(reader.tensors, data):
         np.testing.assert_array_equal(tensor.data, values)
+
+
+@pytest.mark.parametrize("endianess", [GGUFEndian.LITTLE, GGUFEndian.BIG])
+def test_new_metadata_empty_arrays(tmp_path, monkeypatch, endianess):
+    source = tmp_path / "input.gguf"
+    target = tmp_path / "output.gguf"
+    writer = GGUFWriter(source, "llama", endianess=endianess)
+    types = {"empty.strings": GGUFValueType.STRING, "empty.ints": GGUFValueType.INT16}
+    for key, subtype in types.items():
+        writer.add_key_value(key, [], GGUFValueType.ARRAY, subtype)
+    writer.add_tensor("weight", np.array([1, 2, 3], dtype=np.int8))
+    writer.write_header_to_file()
+    writer.write_kv_data_to_file()
+    writer.write_tensors_to_file()
+    writer.close()
+
+    monkeypatch.setattr(sys, "argv", ["gguf-new-metadata", str(source), str(target), "--force"])
+    gguf_new_metadata.main()
+
+    reader = GGUFReader(target)
+    assert reader.endianess == endianess
+    for key, subtype in types.items():
+        assert reader.fields[key].types == [GGUFValueType.ARRAY, subtype]
+        assert reader.fields[key].contents() == []
+    assert reader.tensors[0].data.tolist() == [1, 2, 3]
 
 
 @pytest.mark.parametrize("small_first_shard", [False, True])
