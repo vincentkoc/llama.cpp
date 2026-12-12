@@ -196,6 +196,52 @@ struct case_seq_cp_overlap : ctx_test {
     }
 };
 
+struct case_seq_keep_streams : ctx_test {
+    const char * name() const override { return "seq_keep_streams"; }
+
+    const char * description() const override {
+        return "keeping a sequence clears other streams and preserves its saved state";
+    }
+
+    std::string skip_reason(model_run & mr) const override {
+        char arch_name[64] = {};
+        llama_model_meta_val_str(mr.model, "general.architecture", arch_name, sizeof(arch_name));
+        const auto arch = llama_arch_from_string(arch_name);
+        return (arch == LLM_ARCH_LLAMA || arch == LLM_ARCH_QWEN2) && llama_model_n_swa(mr.model) == 0
+            ? "" : "requires a dense Llama or Qwen2 KV cache";
+    }
+
+    case_result run(model_run & mr) const override {
+        const int n_vocab = llama_vocab_n_tokens(llama_model_get_vocab(mr.model));
+        for (int unified : {0, 1}) {
+            ctx_opts opts;
+            opts.n_ctx      = 256;
+            opts.n_batch    = 4;
+            opts.n_seq_max  = 2;
+            opts.kv_unified = unified;
+            auto ctx = mr.ctx(opts);
+            CTX_REQUIRE(ctx, "failed to create context");
+            auto mem = llama_get_memory(ctx.get());
+            for (llama_seq_id keep : {0, 1}) {
+                const llama_seq_id other = 1 - keep;
+                std::vector<uint8_t> empty, before, after;
+                llama_memory_clear(mem, true);
+                CTX_REQUIRE(get_seq_state(ctx.get(), other, 0, empty), "could not save the empty sequence");
+                CTX_REQUIRE(decode_gen(ctx.get(), n_vocab, 0, 0, 4), "failed to populate sequence 0");
+                CTX_REQUIRE(decode_gen(ctx.get(), n_vocab, 1, 0, 2), "failed to populate sequence 1");
+                CTX_REQUIRE(get_seq_state(ctx.get(), keep, 0, before), "could not save the selected sequence");
+                llama_memory_seq_keep(mem, keep);
+                CTX_REQUIRE(get_seq_state(ctx.get(), keep, 0, after) && after == before, "selected sequence changed");
+                CTX_REQUIRE(get_seq_state(ctx.get(), other, 0, after) && after == empty, "other sequence still has cells");
+                CTX_REQUIRE(llama_memory_seq_pos_min(mem, other) == -1 && llama_memory_seq_pos_max(mem, other) == -1, "other sequence is still populated");
+                CTX_REQUIRE(decode_gen(ctx.get(), n_vocab, other, 0, 1), "failed to reuse the cleared sequence");
+                CTX_REQUIRE(llama_memory_seq_pos_max(mem, other) == 0, "wrong position after reuse");
+            }
+        }
+        return case_result::pass();
+    }
+};
+
 // - load the state saved by the baseline case
 // - replay its last token
 // - generate again and compare against the baseline logits
@@ -1056,6 +1102,7 @@ std::vector<ctx_test_ptr> make_kv_cases() {
     cases.push_back(std::make_unique<case_prompt_checkpoint>());
     cases.push_back(std::make_unique<case_seq_rm_isolated>());
     cases.push_back(std::make_unique<case_seq_cp_overlap>());
+    cases.push_back(std::make_unique<case_seq_keep_streams>());
     cases.push_back(std::make_unique<case_state_load>());
     cases.push_back(std::make_unique<case_seq_cp>(false));
     cases.push_back(std::make_unique<case_seq_cp>(true));
