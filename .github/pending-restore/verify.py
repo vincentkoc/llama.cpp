@@ -72,7 +72,7 @@ count = len(list(models.glob('*.gguf')))
 assert count >= 100, count
 result = subprocess.run([
     str(context_binary.resolve()), '--models', str(models.resolve()), '--test', 'pending_restore_.*',
-    '--parallel', '2', '-c', '256', '-b', '32', '-ub', '32', '-t', '1', '-n', '1', '--seed', '172', '-ngl', '0', '-fa', 'off',
+    '-j', '2', '-c', '256', '-b', '32', '-ub', '32', '-t', '1', '-n', '1', '--seed', '172', '-ngl', '0', '-fa', 'off',
 ], cwd=build, capture_output=True, text=True)
 print('Generated model count:', count)
 print(result.stdout[-12000:])
