@@ -18,7 +18,7 @@ assert hashlib.sha256(data).hexdigest() == '66967fbece6dbe97886593fdbb7358958492
 model.write_bytes(data)
 
 def compile_test():
-    subprocess.run(['cmake', '--build', str(build), '--config', 'Debug', '--parallel', '3', '--target', 'test-llama-context'], check=True)
+    subprocess.run(['cmake', '--build', str(build), '--config', 'Debug', '--parallel', '3', '--target', 'test-llama-context', 'test-llama-archs'], check=True)
 
 def run_cases(filter, expected_failures, expected_count):
     name = 'test-llama-context' + ('.exe' if os.name == 'nt' else '')
@@ -59,3 +59,23 @@ finally:
 compile_test()
 run_cases('pending_restore_.*', 0, 8)
 run_cases('baseline|seq_rm|state_load|cp_h|cp_d|cp_h_s|cp_d_s|rt|ps|rf|rot|frag', 0, 12)
+
+models = build / 'generated'
+models.mkdir(exist_ok=True)
+arch_name = 'test-llama-archs' + ('.exe' if os.name == 'nt' else '')
+context_name = 'test-llama-context' + ('.exe' if os.name == 'nt' else '')
+arch_binary = next(p for p in build.rglob(arch_name) if p.is_file())
+context_binary = next(p for p in build.rglob(context_name) if p.is_file())
+result = subprocess.run([str(arch_binary.resolve()), '-o', str(models.resolve())], capture_output=True, text=True)
+assert result.returncode == 0, result.stdout[-6000:] + result.stderr[-6000:]
+count = len(list(models.glob('*.gguf')))
+assert count >= 100, count
+result = subprocess.run([
+    str(context_binary.resolve()), '--models', str(models.resolve()), '--test', 'pending_restore_.*',
+    '--parallel', '2', '-c', '256', '-b', '32', '-ub', '32', '-t', '1', '-n', '1', '--seed', '172', '-ngl', '0', '-fa', 'off',
+], cwd=build, capture_output=True, text=True)
+print('Generated model count:', count)
+print(result.stdout[-12000:])
+if result.returncode:
+    print(result.stderr[-30000:])
+assert result.returncode == 0, 'Generated-model restore checks failed'
