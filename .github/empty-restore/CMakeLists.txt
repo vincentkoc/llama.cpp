@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.14)
+project(empty_restore_proof C CXX)
+set(CMAKE_CXX_STANDARD 17)
+add_subdirectory(../.. llama)
+add_executable(empty-restore-model empty-model.cpp)
+target_link_libraries(empty-restore-model PRIVATE llama)

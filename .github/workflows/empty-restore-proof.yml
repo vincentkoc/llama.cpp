@@ -1,0 +1,27 @@
+name: Empty sequence restore proof
+
+on:
+  push:
+    branches: [ci/empty-sequence-restore]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: empty-restore-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  proof:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 8
+      - name: Build and compare empty-sequence restores
+        run: python .github/empty-restore/verify.py
