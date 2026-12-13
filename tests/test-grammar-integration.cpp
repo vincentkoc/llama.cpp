@@ -1509,8 +1509,60 @@ static void test_json_schema() {
     );
 }
 
+static void test_negated_char_partial_utf8() {
+    for (const auto & example : std::vector<std::pair<std::string, std::string>>{
+            { R"""(root ::= [^\u4E00-\u4E01\u5000] "x")""", "\xE4\xB8\x82" },
+            { R"""(root ::= [^\U0001F600] "x")""", "\xF0\x9F\x98\x81" } }) {
+        for (size_t i = 1; i < example.second.size(); ++i) {
+            llama_grammar * grammar = build_grammar(example.first);
+            assert(grammar != nullptr);
+            llama_grammar_accept_token(*grammar, 1, example.second.substr(0, i));
+            llama_grammar_accept_token(*grammar, 2, example.second.substr(i) + "x");
+            const auto & stacks = llama_grammar_get_stacks(grammar);
+            assert(stacks.size() == 1 && stacks.front().empty());
+            llama_grammar_free_impl(grammar);
+        }
+    }
+
+    // the mask rejects a partial token only if the excluded chars cover every char it can complete to
+    struct partial_case {
+        const char * grammar;
+        const char * piece;
+        bool         allowed;
+    };
+    const partial_case cases[] = {
+        { R"""(root ::= [^\u4E00-\u4E3F])""",              "\xE4\xB8", false },
+        { R"""(root ::= [^\u4E20-\u4E3F\u4E00-\u4E1F])""", "\xE4\xB8", false },
+        { R"""(root ::= [^\u4E00-\u4E1F\u4E21-\u4E3F])""", "\xE4\xB8", true  },
+        { R"""(root ::= [^\u4000-\u4FFF])""",              "\xE4",     false },
+        { R"""(root ::= [^\u4000-\u4FFE])""",              "\xE4",     true  },
+        { R"""(root ::= [^\U00010000-\U0003FFFF])""",      "\xF0",     false },
+        { R"""(root ::= [^\U00010001-\U0003FFFF])""",      "\xF0",     true  },
+        { R"""(root ::= [^\U0001F620-\U0001F63F\U0001F600-\U0001F61F])""", "\xF0\x9F\x98", false },
+        { R"""(root ::= [^\uD000-\uD7FF])""",                 "\xED", false },
+        { R"""(root ::= [^\uD000-\uD7FE])""",                 "\xED", true  },
+        { R"""(root ::= [^\U00100000-\U0010FFFF])""",         "\xF4", false },
+        { R"""(root ::= [^\U00100000-\U0010FFFE])""",         "\xF4", true  },
+    };
+    for (const auto & c : cases) {
+        fprintf(stderr, "Testing partial token mask for grammar: %s\n", c.grammar);
+        llama_grammar * grammar = build_grammar(c.grammar);
+        assert(grammar != nullptr);
+        llama_grammar_accept_token(*grammar, 1, c.piece);
+        assert(grammar->partial_utf8.n_remain > 0);
+        const uint32_t end = 0;
+        llama_grammar_candidates rejects = { { 0, &end, grammar->partial_utf8, 1 } };
+        for (const auto & stack : llama_grammar_get_stacks(grammar)) {
+            rejects = llama_grammar_reject_candidates_for_stack(llama_grammar_get_rules(grammar), stack, rejects);
+        }
+        assert(rejects.empty() == c.allowed);
+        llama_grammar_free_impl(grammar);
+    }
+}
+
 int main() {
     fprintf(stdout, "Running grammar integration tests...\n");
+    test_negated_char_partial_utf8();
     test_simple_grammar();
     test_complex_grammar();
     test_special_chars();
