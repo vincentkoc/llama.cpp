@@ -6,6 +6,7 @@ import hashlib
 import urllib.request
 
 BASE = '399702005da545c6b8bb2b1bac7c980c078b0f87'
+PREVIOUS = '59f1518d51d8d2521ee7b18f345a1f650846e25e'
 source = Path('src/llama-kv-cache.cpp')
 fixed = source.read_bytes()
 build = Path('.build/empty-restore')
@@ -25,9 +26,9 @@ def run_matrix(expected):
     if len(matches) != 1:
         print(result.stdout[-12000:])
         print(result.stderr[-12000:])
-    assert matches == [('237', str(expected))], matches
+    assert matches == [('255', str(expected))], matches
     assert result.returncode == (17 if expected else 0), result.returncode
-    print(f'RESTORE_MATRIX cases=237 failures={expected}', flush=True)
+    print(f'RESTORE_MATRIX cases=255 failures={expected}', flush=True)
 
 def run_model(expected):
     result = subprocess.run([executable('empty-restore-model'), str(model.resolve())], capture_output=True, text=True)
@@ -55,6 +56,9 @@ try:
     compile_test()
     run_matrix(99)
     run_model(2)
+    source.write_bytes(subprocess.check_output(['git', 'show', PREVIOUS + ':' + source.as_posix()]))
+    compile_test()
+    run_matrix(12)
 finally:
     source.write_bytes(fixed)
 

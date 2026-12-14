@@ -2,7 +2,7 @@ name: Empty sequence restore proof
 
 on:
   push:
-    branches: [ci/empty-sequence-restore]
+    branches: [ci/empty-sequence-validation]
 
 permissions:
   contents: read
