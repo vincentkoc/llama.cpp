@@ -1,0 +1,45 @@
+name: Video decoder lifecycle proof
+
+on:
+  push:
+    branches: [ci/video-decoder-lifecycle-proof]
+
+permissions:
+  contents: read
+
+jobs:
+  proof:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Configure the native video backend
+        run: >-
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          -DLLAMA_BUILD_COMMON=ON -DLLAMA_BUILD_TESTS=ON
+          -DLLAMA_BUILD_TOOLS=OFF -DLLAMA_BUILD_MTMD=ON
+          -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_SERVER=OFF -DLLAMA_BUILD_APP=OFF
+          -DLLAMA_OPENSSL=OFF -DGGML_METAL=OFF -DGGML_BLAS=OFF
+          -DLLAMA_SUBPROCESS=ON -DMTMD_VIDEO=ON
+      - name: Build the mtmd tests
+        run: cmake --build build --target test-mtmd-impl test-mtmd-c-api --config Release --parallel 4
+      - name: Run mtmd tests and confirm the decoder lifecycle cases executed
+        run: |
+          ctest --test-dir build -C Release --output-on-failure -R '^test-mtmd-(impl|c-api)$'
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            binary=build/bin/Release/test-mtmd-impl.exe
+          else
+            binary=build/bin/test-mtmd-impl
+          fi
+          output="$("$binary" '^test_video_decoder_lifecycle$')"
+          printf '%s\n' "$output"
+          [[ "$output" == *'test_video_decoder_lifecycle (109 assertion(s))'* ]]
