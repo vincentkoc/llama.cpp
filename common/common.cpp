@@ -2360,9 +2360,7 @@ bool common_prompt_batch_decode(
     }
     const int offset = all_tokens.size() - n_new;
 
-    if (save_state && n_new > 1) {
-        const int n_tokens_before_last = n_new - 1;
-
+    if (save_state) {
         GGML_ASSERT(n_new <= n_batch);
 
         // Decode all but the last token so we can save the memory state before decoding the last token.
@@ -2370,16 +2368,21 @@ bool common_prompt_batch_decode(
         // Memory implementations in recurrent/hybrid models don't support removing tokens from their
         // memory, so we can't just remove the last token from the memory and replay the last token which
         // is the reason for this logic.
-        llama_tokens prefix_tokens(all_tokens.begin() + offset, all_tokens.begin() + offset + n_tokens_before_last);
-        common_batch batch_prefix = common_batch_get_one(ctx, prefix_tokens);
-        if (llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch_prefix.get())) {
-            COM_ERR("%s", "failed to eval\n");
+        if (n_new > 1) {
+            llama_tokens prefix_tokens(all_tokens.begin() + offset, all_tokens.end() - 1);
+            common_batch batch_prefix = common_batch_get_one(ctx, prefix_tokens);
+            if (llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch_prefix.get())) {
+                COM_ERR("%s", "failed to eval\n");
+                return false;
+            }
+            n_past += n_new - 1;
+        }
+
+        const std::string path(state_path);
+        if (!llama_state_save_file(ctx, path.c_str(), all_tokens.data(), all_tokens.size())) {
             return false;
         }
-        n_past += n_tokens_before_last;
-
-        llama_state_save_file(ctx, state_path.data(), all_tokens.data(), all_tokens.size());
-        COM_INF("saved session before last token to %s, n_new = %zu\n", state_path.data(), all_tokens.size());
+        COM_INF("saved session before last token to %s, n_new = %zu\n", path.c_str(), all_tokens.size());
 
         common_batch batch_last(ctx);
         batch_last.add(all_tokens.back(), n_past, 0, true);

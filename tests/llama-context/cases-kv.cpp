@@ -64,6 +64,46 @@ struct case_baseline : ctx_test {
     }
 };
 
+struct case_prompt_checkpoint : ctx_test {
+    const char * name() const override { return "prompt_checkpoint"; }
+
+    const char * description() const override {
+        return "prompt saves use the requested path and report write errors";
+    }
+
+    case_result run(model_run & mr) const override {
+        CTX_REQUIRE(!mr.tokens.empty(), "missing prompt");
+        const std::string path = mr.params.out_file + ".prompt";
+        const std::string child = path + "/child";
+        for (int n_new : { 1, 2 }) {
+            for (bool fail : { false, true }) {
+                auto ctx = mr.ctx({});
+                CTX_REQUIRE(ctx, "missing context");
+                int n_past = 0;
+                llama_tokens tokens = { mr.tokens.front(), mr.tokens.back() };
+                CTX_REQUIRE(common_prompt_batch_decode(ctx.get(), tokens, 2, n_past, 2, {}, false), "prefill failed");
+                tokens.insert(tokens.end(), n_new, mr.tokens.front());
+
+                CTX_REQUIRE(std::ofstream(path, std::ios::binary).good(), "failed to create the empty session file");
+                const std::string_view destination(child.data(), fail ? child.size() : path.size());
+                const bool saved = common_prompt_batch_decode(ctx.get(), tokens, n_new, n_past, 2, destination, true);
+                llama_tokens restored(tokens.size());
+                size_t count = 0;
+                const bool loaded = !fail && llama_state_load_file(ctx.get(), path.c_str(), restored.data(), restored.size(), &count);
+                std::remove(path.c_str());
+
+                CTX_REQUIRE(saved == !fail, "unexpected prompt save result");
+                CTX_REQUIRE(n_past == 2 + n_new - int(fail), "unexpected number of tokens decoded");
+                if (!fail) {
+                    CTX_REQUIRE(loaded && count == tokens.size() && restored == tokens, "saved prompt does not match");
+                    CTX_REQUIRE(llama_memory_seq_pos_max(llama_get_memory(ctx.get()), 0) == n_past - 2, "saved state includes the last token or misses part of the prefix");
+                }
+            }
+        }
+        return case_result::pass();
+    }
+};
+
 //
 // sequences
 //
@@ -823,6 +863,7 @@ std::vector<ctx_test_ptr> make_kv_cases() {
     std::vector<ctx_test_ptr> cases;
 
     cases.push_back(std::make_unique<case_baseline>());
+    cases.push_back(std::make_unique<case_prompt_checkpoint>());
     cases.push_back(std::make_unique<case_seq_rm_isolated>());
     cases.push_back(std::make_unique<case_state_load>());
     cases.push_back(std::make_unique<case_seq_cp>(false));
