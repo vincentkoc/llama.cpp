@@ -161,6 +161,8 @@ llama_test(test-tokenizer-0 NAME test-tokenizer-0-refact          LABEL behavior
 llama_test(test-tokenizer-0 NAME test-tokenizer-0-starcoder       LABEL behavior  ARGS ${PROJECT_SOURCE_DIR}/models/ggml-vocab-starcoder.gguf)
 
 if (NOT WIN32)
+    llama_test_cmd(python3 NAME test-tokenizers-repo-status LABEL behavior
+        ARGS ${CMAKE_CURRENT_SOURCE_DIR}/test-tokenizers-repo.py)
     llama_test_cmd(
         ${CMAKE_CURRENT_SOURCE_DIR}/test-tokenizers-repo.sh
         NAME test-tokenizers-ggml-vocabs
