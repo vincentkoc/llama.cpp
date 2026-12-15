@@ -1149,6 +1149,41 @@ static void test_min_p_threshold(const test_params & params) {
     }
 }
 
+static void test_min_p_above_one(const test_params & params) {
+    const std::string prompt = "Hello";
+    const auto logits = decode_raw_logits(params, prompt);
+    const float rounded = std::nextafter(1.0f, 2.0f);
+    const auto check = [&](float p, size_t min_keep, llama_token first) {
+        const auto setup = [&](llama_sampler * chain) {
+            const llama_logit_bias bias[] = {{ first, 16.0f }, { first + 1, 16.0f }, { first == 0 ? 2 : 0, 15.0f }};
+            llama_sampler_chain_add(chain, llama_sampler_init_temp(INFINITY));
+            llama_sampler_chain_add(chain, llama_sampler_init_logit_bias((int32_t) logits.size(), 3, bias));
+            llama_sampler_chain_add(chain, llama_sampler_init_min_p(p, min_keep));
+        };
+        const auto result = run_sampler_comparison(params, prompt, logits, setup, [](llama_sampler *) {});
+        GGML_ASSERT(result.expected.size() == (p == rounded ? 2u : 1u));
+        for (const auto & candidate : result.expected) {
+            GGML_ASSERT((candidate.id == first || candidate.id == first + 1) && candidate.logit == 16.0f);
+        }
+        std::unordered_set<llama_token> retained;
+        for (size_t i = 0; i < result.actual.logits.size(); ++i) {
+            if (result.actual.logits[i] == -INFINITY) {
+                continue;
+            }
+            const llama_token id = result.actual.candidates[i];
+            GGML_ASSERT((id == first || id == first + 1) && result.actual.logits[i] == 16.0f);
+            GGML_ASSERT(retained.insert(id).second);
+        }
+        GGML_ASSERT(retained.size() == result.expected.size());
+    };
+    for (float p : { rounded, 1.25f }) {
+        for (size_t min_keep : { 0u, 1u }) {
+            check(p, min_keep, 0);
+            check(p, min_keep, 1);
+        }
+    }
+}
+
 static float find_backend_logit(const backend_sampler_output & output, llama_token token) {
     for (size_t i = 0; i < output.candidates.size(); ++i) {
         if (output.candidates[i] == token) {
@@ -2098,6 +2133,7 @@ static const backend_test_case BACKEND_TESTS[] = {
     { "test_top_p",                  test_top_p,                  true },
     { "test_min_p",                  test_min_p,                  true },
     { "test_min_p_threshold",        test_min_p_threshold,        true },
+    { "test_min_p_above_one",        test_min_p_above_one,        true },
     { "test_logit_bias",             test_logit_bias,             true },
     { "test_penalties",              test_penalties,              true },
     // multiple sequences

@@ -1848,16 +1848,20 @@ static void llama_sampler_min_p_backend_apply(
     struct ggml_tensor * max_logit = ggml_get_rows(ctx, logits_rows, max_idx);
     ggml_set_name(max_logit, "max_logit");
 
+    struct ggml_tensor * threshold = max_logit;
+    if (sctx->p != 1.0f) {
+        threshold = ggml_scale_bias(ctx, max_logit, 1.0f, logf(sctx->p));
+        ggml_set_name(threshold, "min_p_threshold");
+    }
+
+    struct ggml_tensor * sub = ggml_sub(ctx, logits, threshold);
     struct ggml_tensor * mask;
-    if (sctx->p == 1.0f) {
-        // Keep every logit tied for the maximum.
-        struct ggml_tensor * sub = ggml_sub(ctx, logits, max_logit);
+    if (sctx->p >= 1.0f) {
+        // The threshold can round to the maximum even when p > 1.
         struct ggml_tensor * below = ggml_step(ctx, ggml_scale(ctx, sub, -1.0f));
         mask = ggml_scale_bias(ctx, below, -1.0f, 1.0f);
     } else {
-        struct ggml_tensor * threshold = ggml_scale_bias(ctx, max_logit, 1.0f, logf(sctx->p));
-        ggml_set_name(threshold, "min_p_threshold");
-        mask = ggml_step(ctx, ggml_sub(ctx, logits, threshold));
+        mask = ggml_step(ctx, sub);
     }
     ggml_set_name(mask, "min_p_mask");
 
@@ -1867,6 +1871,12 @@ static void llama_sampler_min_p_backend_apply(
     ggml_set_name(min_p_bias, "min_p_bias");
 
     data->logits = ggml_add(ctx, logits, min_p_bias);
+    if (sctx->p > 1.0f) {
+        // Keep one maximum if every logit is below the threshold.
+        struct ggml_tensor * rows = ggml_reshape_2d(ctx, data->logits, 1, logits->ne[0]);
+        rows = ggml_set_rows(ctx, rows, max_logit, max_idx);
+        data->logits = ggml_reshape_1d(ctx, rows, logits->ne[0]);
+    }
     ggml_set_name(data->logits, "min_p_logits");
 
     GGML_UNUSED(gf);
