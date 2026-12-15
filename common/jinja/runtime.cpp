@@ -8,6 +8,7 @@
 #include <vector>
 #include <memory>
 #include <cmath>
+#include <cfloat>
 
 #define FILENAME "jinja-runtime"
 
@@ -135,6 +136,46 @@ static int64_t integer_arithmetic(char op, int64_t a, int64_t b) {
     return a * b;
 }
 
+static double integer_true_divide(int64_t a, int64_t b) {
+    constexpr uint64_t exact = UINT64_C(1) << 53;
+    uint64_t x = a < 0 ? -static_cast<uint64_t>(a) : static_cast<uint64_t>(a);
+    uint64_t y = b < 0 ? -static_cast<uint64_t>(b) : static_cast<uint64_t>(b);
+    if (x == 0 || (FLT_EVAL_METHOD == 0 && x <= exact && y <= exact)) {
+        return static_cast<double>(a) / static_cast<double>(b);
+    }
+
+    // Normalize both magnitudes before emitting the 53 significant bits of the quotient.
+    int exponent = 0;
+    constexpr uint64_t high_bit = UINT64_C(1) << 63;
+    while (x < high_bit) {
+        x <<= 1;
+        --exponent;
+    }
+    while (y < high_bit) {
+        y <<= 1;
+        ++exponent;
+    }
+    if (x < y) {
+        x -= y - x;
+        --exponent;
+    } else {
+        x -= y;
+    }
+
+    uint64_t significand = 1;
+    for (int i = 0; i < 52; ++i) {
+        // Compare 2*x with y without overflowing.
+        const bool bit = x >= y - x;
+        x = bit ? x - (y - x) : x + x;
+        significand = (significand << 1) | bit;
+    }
+    if (x > y - x || (x == y - x && (significand & 1))) {
+        ++significand;
+    }
+    const double result = std::ldexp(static_cast<double>(significand), exponent - 52);
+    return (a < 0) != (b < 0) ? -result : result;
+}
+
 value binary_expression::execute_impl(context & ctx) const {
     value left_val = left->execute(ctx);
 
@@ -227,6 +268,18 @@ value binary_expression::execute_impl(context & ctx) const {
             JJ_DEBUG("Arithmetic operation: %f %s %f = %f", a, op.value.c_str(), b, res);
             return mk_val<value_float>(res);
         } else if (op.value == "/") {
+            if (b == 0.0) {
+                throw std::runtime_error("division by zero");
+            }
+            if (is_val<value_int>(left_val) && is_val<value_int>(right_val)) {
+                return mk_val<value_float>(integer_true_divide(left_val->as_int(), right_val->as_int()));
+            }
+            if (is_val<value_int>(left_val)) {
+                a = static_cast<double>(left_val->as_int());
+            }
+            if (is_val<value_int>(right_val)) {
+                b = static_cast<double>(right_val->as_int());
+            }
             JJ_DEBUG("Division operation: %f / %f", a, b);
             return mk_val<value_float>(a / b);
         } else if (op.value == "%") {

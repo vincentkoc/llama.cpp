@@ -417,6 +417,21 @@ static void test_loops(testing & t) {
 }
 
 static void test_expressions(testing & t) {
+    test_template(t, "true division with a rounded integer operand",
+        "{{ (n / f) == a }},{{ (f / n) == b }}",
+        {{"n", INT64_C(9007199254740993)}, {"f", 2.0}, {"a", 4503599627370496.0}, {"b", 0x1p-52}}, "True,True");
+    test_template(t, "integer true division rounds the quotient",
+        "{{ (a / b) == expected }}", {{"a", INT64_C(9007199254740991)}, {"b", INT64_C(9007199254740995)},
+        {"expected", 0x1.ffffffffffffcp-1}}, "True");
+    test_template(t, "integer quotient just above the rounding midpoint", "{{ (a / b) == expected }}",
+        {{"a", INT64_C(9007199254740991)}, {"b", INT64_C(9007199254740990)}, {"expected", 0x1.0000000000001p+0}}, "True");
+    test_template(t, "integer quotient ties to even and carries to the next exponent",
+        "{{ (a / 1) == fa }},{{ (b / 1) == fb }},{{ (c / 1) == fc }}",
+        {{"a", INT64_C(9007199254740993)}, {"b", INT64_C(9007199254740995)}, {"c", INT64_C(18014398509481983)},
+         {"fa", 0x1p53}, {"fb", 0x1.0000000000002p53}, {"fc", 0x1p54}}, "True,True,True");
+    test_template_error(t, "true division by integer zero", "{{ 1 / 0 }}", "division by zero");
+    test_template_error(t, "true division by negative float zero", "{{ 1 / -0.0 }}", "division by zero");
+
     test_template(t, "mixed arithmetic rounds the integer operand on either side",
         "{{ n - f }},{{ f - n }}", {{"n", INT64_C(9007199254740993)}, {"f", 9007199254740992.0}}, "0.0,0.0");
     test_template(t, "exact large integer arithmetic", "{{ n + 1 }},{{ n - 1 }},{{ n * -2 }}",
