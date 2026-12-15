@@ -425,6 +425,38 @@ struct case_shift_checkpoint : ctx_test {
     }
 };
 
+struct case_empty_checkpoint : ctx_test {
+    const char * name() const override { return "empty_checkpoint"; }
+    const char * description() const override { return "restoring an empty sequence removes its previous state"; }
+
+    case_result run(model_run & mr) const override {
+        for (int unified : {0, 1}) {
+            ctx_opts opts;
+            opts.n_seq_max = 2;
+            opts.kv_unified = unified;
+            auto ctx = mr.ctx(opts);
+            CTX_REQUIRE(ctx, "failed to create context");
+            auto * mem = llama_get_memory(ctx.get());
+            if (!mem) {
+                return case_result::skip("model does not have memory");
+            }
+
+            std::vector<uint8_t> empty, retained, result;
+            CTX_REQUIRE(get_seq_state(ctx.get(), 0, 0, empty), "failed to save empty sequence");
+            CTX_REQUIRE(decode_one(ctx.get(), mr.tokens.front(), 0, 0), "failed to populate source");
+            CTX_REQUIRE(get_seq_state(ctx.get(), 0, 0, retained), "failed to save source");
+            llama_memory_seq_cp(mem, 0, 1, -1, -1);
+            CTX_REQUIRE(decode_one(ctx.get(), mr.tokens.back(), 1, 1), "failed to populate destination");
+            CTX_REQUIRE(llama_state_seq_set_data(ctx.get(), empty.data(), empty.size(), 1) == empty.size(), "failed to restore empty sequence");
+            CTX_REQUIRE(llama_memory_seq_pos_max(mem, 1) == -1, "empty checkpoint retained destination cells");
+            CTX_REQUIRE(get_seq_state(ctx.get(), 0, 0, result) && result == retained, "restore changed the source");
+            CTX_REQUIRE(llama_state_seq_set_data(ctx.get(), retained.data(), retained.size(), 1) == retained.size(), "failed to restore populated sequence");
+            CTX_REQUIRE(llama_memory_seq_pos_max(mem, 1) == 0, "empty stream erased the restored sequence");
+        }
+        return case_result::pass();
+    }
+};
+
 struct case_checkpoint_abort : ctx_test {
     const char * name() const override { return "checkpoint_abort"; }
     const char * description() const override { return "an interrupted K-shift cannot be applied twice"; }
@@ -991,6 +1023,7 @@ std::vector<ctx_test_ptr> make_kv_cases() {
     cases.push_back(std::make_unique<case_seq_cp_scatter>(true));
     cases.push_back(std::make_unique<case_state_roundtrip>());
     cases.push_back(std::make_unique<case_shift_checkpoint>());
+    cases.push_back(std::make_unique<case_empty_checkpoint>());
     cases.push_back(std::make_unique<case_checkpoint_abort>());
     cases.push_back(std::make_unique<case_checkpoint_copy>());
     cases.push_back(std::make_unique<case_state_partial_size>());
