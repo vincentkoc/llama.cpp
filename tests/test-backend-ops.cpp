@@ -3056,6 +3056,58 @@ struct test_argmax : public test_case {
     }
 };
 
+// GGML_OP_MASK_BELOW
+struct test_mask_below : public test_case {
+    // Ascending IEEE values followed by two unordered words.
+    static constexpr std::array<uint32_t, 14> words = {
+        0xff800000, 0xbf800000, 0x80800000, 0x807fffff, 0x80000001, 0x80000000, 0,
+        1, 0x007fffff, 0x00800000, 0x3f800000, 0x7f800000, 0x7fc12345, 0xffa00001,
+    };
+
+    size_t cutoff;
+    int64_t width;
+
+    test_mask_below(size_t cutoff, int64_t width) : cutoff(cutoff), width(width) {}
+
+    std::string vars() override {
+        return VARS_TO_STR2(cutoff, width);
+    }
+
+    ggml_tensor * build_graph(ggml_context * ctx) override {
+        ggml_tensor * a = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, width, 2);
+        ggml_tensor * b = ggml_new_tensor_1d(ctx, GGML_TYPE_F32, 1);
+        ggml_set_name(a, "a");
+        ggml_set_name(b, "cutoff");
+        return ggml_mask_below(ctx, a, b);
+    }
+
+    void initialize_tensors(ggml_context * ctx) override {
+        test_case::initialize_tensors(ctx);
+        ggml_tensor * a = ggml_get_tensor(ctx, "a");
+        std::vector<uint32_t> data(ggml_nelements(a));
+        for (size_t i = 0; i < data.size(); ++i) {
+            data[i] = words[i % words.size()];
+        }
+        ggml_backend_tensor_set(a, data.data(), 0, ggml_nbytes(a));
+        ggml_backend_tensor_set(ggml_get_tensor(ctx, "cutoff"), &words[cutoff], 0, sizeof(uint32_t));
+    }
+
+    double err(const float * a, const float * b, size_t n) override {
+        if (n != (size_t) width*2) {
+            return memcmp(a, b, n*sizeof(float)) != 0; // sentinels
+        }
+        const size_t first = cutoff == 6 ? 5 : cutoff; // signed zeros compare equal
+        for (size_t i = 0; i < n; ++i) {
+            const size_t j = i % words.size();
+            const uint32_t expected = j >= first && j < 12 ? words[j] : 0xff800000u;
+            if (memcmp(a + i, &expected, sizeof(expected)) || memcmp(b + i, &expected, sizeof(expected))) {
+                return 1.0;
+            }
+        }
+        return 0.0;
+    }
+};
+
 // GGML_OP_COUNT_EQUAL
 struct test_count_equal : public test_case {
     const ggml_type type;
@@ -10770,6 +10822,12 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
 
     test_cases.emplace_back(new test_count_equal(GGML_TYPE_F32, {4,  500, 1, 1}));
     test_cases.emplace_back(new test_count_equal(GGML_TYPE_F32, {4, 5000, 1, 1}));
+
+    for (size_t cutoff = 0; cutoff < test_mask_below::words.size(); ++cutoff) {
+        test_cases.emplace_back(new test_mask_below(cutoff, 263));
+    }
+    test_cases.emplace_back(new test_mask_below(5, 1));
+    test_cases.emplace_back(new test_mask_below(7, 32001));
 
     test_cases.emplace_back(new test_argmax(GGML_TYPE_F32, {32,    1, 1, 1}));
     test_cases.emplace_back(new test_argmax(GGML_TYPE_F32, {32,  513, 1, 1}));

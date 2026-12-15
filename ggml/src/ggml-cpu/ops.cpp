@@ -8601,6 +8601,35 @@ void ggml_compute_forward_roll(
     }
 }
 
+// ggml_compute_forward_mask_below
+
+static uint32_t ggml_f32_order_key(uint32_t word) {
+    return word >> 31 ? 0u - word : word | 0x80000000u;
+}
+
+void ggml_compute_forward_mask_below(const ggml_compute_params * params, ggml_tensor * dst) {
+    const float * src = (const float *) dst->src[0]->data;
+    float * out = (float *) dst->data;
+    uint32_t cutoff;
+    memcpy(&cutoff, dst->src[1]->data, sizeof(cutoff));
+    const uint32_t key = ggml_f32_order_key(cutoff);
+    const bool ordered = (cutoff & 0x7fffffffu) <= 0x7f800000u;
+
+    const int64_t n = ggml_nelements(dst);
+    const int64_t chunk = n / params->nth;
+    const int64_t extra = n % params->nth;
+    const int64_t first = chunk * params->ith + std::min<int64_t>(params->ith, extra);
+    const int64_t last  = first + chunk + (params->ith < extra);
+    for (int64_t i = first; i < last; ++i) {
+        uint32_t word;
+        memcpy(&word, src + i, sizeof(word));
+        if (!ordered || (word & 0x7fffffffu) > 0x7f800000u || ggml_f32_order_key(word) < key) {
+            word = 0xff800000u;
+        }
+        memcpy(out + i, &word, sizeof(word));
+    }
+}
+
 // ggml_compute_forward_arange
 
 static void ggml_compute_forward_arange_f32(

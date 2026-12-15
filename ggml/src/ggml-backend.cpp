@@ -1030,6 +1030,10 @@ ggml_backend_buffer_t ggml_backend_dev_buffer_from_host_ptr(ggml_backend_dev_t d
 
 bool ggml_backend_dev_supports_op(ggml_backend_dev_t device, const struct ggml_tensor * op) {
     GGML_ASSERT(device);
+    // Older plugins and RPC peers can report support for unknown operations.
+    if (op->op == GGML_OP_MASK_BELOW && (!device->reg || !ggml_backend_reg_get_proc_address(device->reg, "ggml_mask_below"))) {
+        return false;
+    }
     return device->iface.supports_op(device, op);
 }
 

@@ -606,6 +606,8 @@ extern "C" {
 
         GGML_OP_GLU,
 
+        GGML_OP_MASK_BELOW,
+
         GGML_OP_COUNT,
     };
 
@@ -1147,6 +1149,12 @@ extern "C" {
     GGML_API struct ggml_tensor * ggml_step_inplace(
             struct ggml_context * ctx,
             struct ggml_tensor  * a);
+
+    // Keep each contiguous F32 input word >= the scalar F32 cutoff. Return -INFINITY for all other words, including unordered comparisons.
+    GGML_API struct ggml_tensor * ggml_mask_below(
+            struct ggml_context * ctx,
+            struct ggml_tensor  * a,
+            struct ggml_tensor  * cutoff);
 
     GGML_API struct ggml_tensor * ggml_tanh(
             struct ggml_context * ctx,

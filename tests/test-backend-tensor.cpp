@@ -619,7 +619,7 @@ static bool test_meta_debug() {
         return { GGML_BACKEND_SPLIT_AXIS_1, {1, 2, 2, 1}, {1, 2}, 2 };
     };
     ggml_backend_dev_t meta = ggml_backend_meta_device(shards, 2, split, nullptr);
-    ggml_context_ptr ctx(ggml_init({2*ggml_tensor_overhead(), nullptr, true}));
+    ggml_context_ptr ctx(ggml_init({4*ggml_tensor_overhead(), nullptr, true}));
     if (!ctx) {
         return false;
     }
@@ -642,7 +642,8 @@ static bool test_meta_debug() {
         fprintf(stderr, "unexpected split state log:\n%s", log.c_str());
         return false;
     }
-    return true;
+    ggml_tensor * cutoff = ggml_new_tensor_1d(ctx.get(), GGML_TYPE_F32, 1);
+    return !ggml_backend_dev_supports_op(meta, ggml_mask_below(ctx.get(), weight, cutoff));
 }
 
 int main(int argc, char ** argv) {
