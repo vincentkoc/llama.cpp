@@ -1129,6 +1129,26 @@ static sampler_comparison_stats compare_sampler_outputs(
     return result;
 }
 
+static void test_min_p_threshold(const test_params & params) {
+    const std::string prompt = "Hello";
+    const auto logits = decode_raw_logits(params, prompt);
+    for (bool tied : { false, true }) {
+        const auto setup = [tied](llama_sampler * chain) {
+            if (tied) {
+                // Equalize finite logits to test every token at the threshold.
+                llama_sampler_chain_add(chain, llama_sampler_init_temp(INFINITY));
+            }
+            llama_sampler_chain_add(chain, llama_sampler_init_min_p(1.0f, 0));
+        };
+        const auto result = run_sampler_comparison(params, prompt, logits, setup, [](llama_sampler *) {});
+        GGML_ASSERT(!result.expected.empty());
+        if (tied) {
+            GGML_ASSERT(result.expected.size() == logits.size());
+        }
+        GGML_ASSERT(compare_sampler_outputs("min-p threshold", map_logits(result.expected), result.actual).n_mismatch == 0);
+    }
+}
+
 static float find_backend_logit(const backend_sampler_output & output, llama_token token) {
     for (size_t i = 0; i < output.candidates.size(); ++i) {
         if (output.candidates[i] == token) {
@@ -2077,6 +2097,7 @@ static const backend_test_case BACKEND_TESTS[] = {
     { "test_top_k",                  test_top_k,                  true },
     { "test_top_p",                  test_top_p,                  true },
     { "test_min_p",                  test_min_p,                  true },
+    { "test_min_p_threshold",        test_min_p_threshold,        true },
     { "test_logit_bias",             test_logit_bias,             true },
     { "test_penalties",              test_penalties,              true },
     // multiple sequences
