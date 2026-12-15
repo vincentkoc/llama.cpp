@@ -7,6 +7,7 @@
 #include "llama.h"
 #include "llama-cpp.h"
 #include "../src/llama-ext.h"
+#include "../src/llama-model.h"
 
 #include <algorithm>
 #include <cinttypes>
@@ -846,6 +847,18 @@ static std::vector<float> get_logits(
     return ret;
 }
 
+static bool test_llama_yarn_hparams() {
+    gguf_context_ptr meta = get_gguf_ctx(LLM_ARCH_LLAMA, false);
+    kv_writer ms(LLM_ARCH_LLAMA, meta.get());
+    ms.add_kv(LLM_KV_ROPE_SCALING_YARN_EXT_FACTOR,  0.25f);
+    ms.add_kv(LLM_KV_ROPE_SCALING_YARN_ATTN_FACTOR, 0.5f);
+    ms.add_kv(LLM_KV_ROPE_SCALING_YARN_BETA_FAST,  16.0f);
+    ms.add_kv(LLM_KV_ROPE_SCALING_YARN_BETA_SLOW,   2.0f);
+    llama_model_ptr model = get_model(meta.get(), nullptr, 42, 0.1f, {});
+    return model && model->hparams.yarn_ext_factor == 0.25f && model->hparams.yarn_attn_factor == 0.5f &&
+            model->hparams.yarn_beta_fast == 16.0f && model->hparams.yarn_beta_slow == 2.0f;
+}
+
 static bool test_fused_qkv_bias(llm_arch arch, const std::vector<ggml_backend_dev_t> & devs, llama_split_mode split_mode) {
     constexpr uint32_t width = 256;
     constexpr uint32_t kv = width / 2;
@@ -1314,6 +1327,14 @@ static int test_backends(const std::string & arch_filter, const size_t seed, con
     bool all_ok = true;
     size_t n_tests = 0;
     size_t n_failed = 0;
+    if (arch_matches(arch_filter, LLM_ARCH_LLAMA)) {
+        ++n_tests;
+        if (!test_llama_yarn_hparams()) {
+            LOG_ERR("Llama YaRN metadata mismatch\n");
+            ++n_failed;
+            all_ok = false;
+        }
+    }
     for (llm_arch arch : {LLM_ARCH_LLAMA, LLM_ARCH_QWEN2, LLM_ARCH_OLMO}) {
         if (arch_matches(arch_filter, arch)) {
             for (const auto & dc : dev_configs) {
