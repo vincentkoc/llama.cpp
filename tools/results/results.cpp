@@ -7,33 +7,55 @@
 #include "log.h"
 #include "nmse.h"
 
+#include <algorithm>
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <vector>
 
-static std::vector<float> get_logits(
-        llama_model * model, llama_context * lctx, const std::vector<llama_token> & tokens) {
-    const uint32_t n_vocab  = llama_vocab_n_tokens(llama_model_get_vocab(model));
-    const uint32_t n_ctx    = llama_n_ctx(lctx);
-    const uint32_t n_tokens = tokens.size();
+static bool get_logits(llama_model * model, llama_context * lctx,
+        const std::vector<llama_token> & tokens, std::vector<float> & logits) {
+    const uint32_t n_batch = llama_n_batch(lctx);
+    const size_t n_vocab = llama_vocab_n_tokens(llama_model_get_vocab(model));
+    if (n_batch == 0) {
+        LOG_ERR("%s: batch size must be positive\n", __func__);
+        return false;
+    }
+    if (tokens.empty() || tokens.size() > llama_n_ctx_seq(lctx) || tokens.size() > std::numeric_limits<int32_t>::max()) {
+        LOG_ERR("%s: prompt length %zu does not fit the context\n", __func__, tokens.size());
+        return false;
+    }
+    if ((!llama_get_causal_attn(lctx) || !llama_get_memory(lctx)) && tokens.size() > llama_n_ubatch(lctx)) {
+        LOG_ERR("%s: this model requires the entire prompt in one batch; increase -b and -ub to at least %zu\n", __func__, tokens.size());
+        return false;
+    }
+    const int32_t n_tokens = tokens.size();
     common_batch batch(lctx);
-    GGML_ASSERT(n_tokens <= n_ctx);
-    for (uint32_t pos = 0; pos < n_tokens; pos++) {
+    for (int32_t pos = 0; pos < n_tokens; pos++) {
         batch.add(tokens[pos], pos, 0, true);
     }
-    if (llama_process(lctx, LLAMA_PROCESS_TYPE_DECODE, batch.get())) {
-        throw std::runtime_error("failed to decode batch");
+    if (n_vocab == 0 || tokens.size() > logits.max_size()/n_vocab) {
+        LOG_ERR("%s: results exceed the maximum logit vector size\n", __func__);
+        return false;
     }
-
-    std::vector<float> ret;
-    ret.reserve(n_tokens*n_vocab);
-    for (uint32_t i = 0; i < n_tokens; i++) {
-        const float * logits_ith = llama_get_logits_ith(lctx, i);
-        for (uint32_t j = 0; j < n_vocab; j++) {
-            ret.push_back(logits_ith[j]);
+    logits.reserve(tokens.size()*n_vocab);
+    for (int32_t pos = 0; pos < n_tokens;) {
+        const int32_t count = std::min<uint32_t>(n_batch, n_tokens - pos);
+        if (llama_process(lctx, LLAMA_PROCESS_TYPE_DECODE, batch.get_sub_batch(pos, count))) {
+            LOG_ERR("%s: failed to decode batch at position %d\n", __func__, pos);
+            return false;
         }
+        for (int32_t i = 0; i < count; ++i) {
+            const float * row = llama_get_logits_ith(lctx, i);
+            if (!row) {
+                LOG_ERR("%s: missing logits at position %d\n", __func__, pos + i);
+                return false;
+            }
+            logits.insert(logits.end(), row, row + n_vocab);
+        }
+        pos += count;
     }
-    return ret;
+    return true;
 }
 
 int main(int argc, char ** argv) {
@@ -61,7 +83,11 @@ int main(int argc, char ** argv) {
     const uint32_t n_vocab = llama_vocab_n_tokens(llama_model_get_vocab(model));
 
     const std::vector<llama_token> tokens_calc = common_tokenize(lctx, params.prompt, true);
-    const std::vector<float> logits_calc = get_logits(model, lctx, tokens_calc);
+    std::vector<float> logits_calc;
+    if (!get_logits(model, lctx, tokens_calc, logits_calc)) {
+        common_log_drain(common_log_main());
+        return 1;
+    }
     GGML_ASSERT(logits_calc.size() == tokens_calc.size()*n_vocab);
 
     struct gguf_init_params gguf_params = {
@@ -148,13 +174,7 @@ int main(int argc, char ** argv) {
     {
         ggml_tensor * t_logits = ggml_new_tensor_2d(ggml_ctx_calc.get(), GGML_TYPE_F32, n_vocab, tokens_calc.size());
         ggml_set_name(t_logits, "logits");
-        float * logits_data = ggml_get_data_f32(t_logits);
-        for (uint32_t i = 0; i < tokens_calc.size(); i++) {
-            const float * logits_ith = llama_get_logits_ith(lctx, i);
-            for (uint32_t j = 0; j < n_vocab; j++) {
-                logits_data[i*n_vocab + j] = logits_ith[j];
-            }
-        }
+        std::copy(logits_calc.begin(), logits_calc.end(), ggml_get_data_f32(t_logits));
         gguf_add_tensor(gguf_ctx.get(), t_logits);
     }
     LOG_INF("%s: writing results to %s...\n", __func__, params.out_file.c_str());
