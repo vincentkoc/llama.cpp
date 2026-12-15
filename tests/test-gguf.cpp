@@ -1436,6 +1436,32 @@ static std::pair<int, int> test_gguf_set_kv(ggml_backend_dev_t dev, const unsign
     return std::make_pair(npass, ntest);
 }
 
+static void test_copy_binary_strings() {
+    gguf_context * original = gguf_init_empty();
+    gguf_set_val_str(original, "scalar", "before|after");
+    const char * values[] = {"|first", "second|", ""};
+    gguf_set_arr_str(original, "array", values, 3);
+    std::vector<int8_t> expected;
+    gguf_write_to_buf(original, expected, true);
+    gguf_free(original);
+
+    // The C setters accept NUL-terminated strings. GGUF files store explicit lengths.
+    std::replace(expected.begin(), expected.end(), int8_t('|'), int8_t(0));
+    gguf_context * source = gguf_init_from_buffer(expected.data(), expected.size(), {true, nullptr});
+    GGML_ASSERT(source);
+    gguf_context * copy = gguf_init_empty();
+    gguf_set_kv(copy, source);
+    gguf_free(source);
+    std::vector<int8_t> actual;
+    gguf_write_to_buf(copy, actual, true);
+    GGML_ASSERT(actual == expected);
+    gguf_set_kv(copy, copy);
+    actual.clear();
+    gguf_write_to_buf(copy, actual, true);
+    GGML_ASSERT(actual == expected);
+    gguf_free(copy);
+}
+
 static void test_writer_alignment() {
     ggml_context * tensors = ggml_init({4096, nullptr, false});
     gguf_context * writer = gguf_init_empty();
@@ -1450,6 +1476,7 @@ static void test_writer_alignment() {
     GGML_ASSERT(gguf_get_tensor_offset(writer, 1) == 128);
 
     gguf_set_val_u32(metadata, GGUF_KEY_GENERAL_ALIGNMENT, 64);
+    gguf_set_val_u32(metadata, GGUF_KEY_GENERAL_ALIGNMENT ".other", 128);
     gguf_set_kv(writer, metadata);
     for (size_t alignment : {size_t(64), size_t(GGUF_DEFAULT_ALIGNMENT)}) {
         GGML_ASSERT(gguf_get_alignment(writer) == alignment);
@@ -1481,6 +1508,7 @@ int main(int argc, char ** argv) {
         return 1;
     }
 
+    test_copy_binary_strings();
     test_writer_alignment();
 
     std::random_device rd;
