@@ -139,8 +139,9 @@ class GGUFWriter:
                 size = prod(shape)
 
                 if "_exps." in name:
-                    if len(shape) >= 3:
-                        expert_count = shape[-2 if ".bias" in name else -3]
+                    expert_dims = 2 if ".bias" in name else 3
+                    expert_count = shape[-expert_dims] if len(shape) >= expert_dims else 0
+                    if expert_count > 0:
                         expert_params += (size // expert_count)
                         expert_sum += expert_count
                         n_expert_tensors += 1

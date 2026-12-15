@@ -4,6 +4,15 @@ import pytest
 from gguf import GGUFReader, GGUFWriter
 
 
+@pytest.mark.parametrize("n_expert", [0, 1, 8])
+def test_expert_parameter_count(n_expert):
+    writer = GGUFWriter(None, "gpt-oss", split_max_tensors=1)
+    writer.add_tensor("blk.0.ffn_down_exps.weight", np.zeros((n_expert, 3, 4), dtype=np.float32))
+    writer.add_tensor("blk.0.ffn_down_exps.bias", np.zeros((n_expert, 3), dtype=np.float32))
+    writer.add_tensor("output_norm.weight", np.zeros(5, dtype=np.float32))
+    assert writer.get_total_parameter_count() == (5 + n_expert * 15, 5, 15 if n_expert else 0, n_expert)
+
+
 @pytest.mark.parametrize("alignment", [16, 256])
 def test_shard_alignment(tmp_path, alignment):
     path = tmp_path / "model.gguf"
