@@ -1746,6 +1746,7 @@ struct llama_sampler * llama_sampler_init_top_p(float p, size_t min_keep) {
 struct llama_sampler_min_p : public llama_sampler_backend {
     const float  p;
     const size_t min_keep;
+    bool use_mask_below = false;
 };
 
 static const char * llama_sampler_min_p_name(const struct llama_sampler * smpl) {
@@ -1823,6 +1824,15 @@ static bool llama_sampler_min_p_backend_init(
     auto * sctx = (llama_sampler_min_p *) smpl->ctx;
     GGML_UNUSED(n_outputs_max_per_seq);
 
+    if (sctx->p < 1.0f) {
+        auto * device = ggml_backend_buft_get_device(buft);
+        if (!device && buft == ggml_backend_cpu_buffer_type()) {
+            device = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU);
+        }
+        auto * reg = device ? ggml_backend_dev_backend_reg(device) : nullptr;
+        sctx->use_mask_below = reg && ggml_backend_reg_get_proc_address(reg, "ggml_mask_below");
+    }
+
     const bool res = llama_sampler_backend_support(smpl, buft);
 
     sctx->init(res);
@@ -1852,6 +1862,12 @@ static void llama_sampler_min_p_backend_apply(
     if (sctx->p != 1.0f) {
         threshold = ggml_scale_bias(ctx, max_logit, 1.0f, logf(sctx->p));
         ggml_set_name(threshold, "min_p_threshold");
+    }
+
+    if (sctx->use_mask_below) {
+        data->logits = ggml_mask_below(ctx, logits, threshold);
+        ggml_set_name(data->logits, "min_p_logits");
+        return;
     }
 
     struct ggml_tensor * sub = ggml_sub(ctx, logits, threshold);

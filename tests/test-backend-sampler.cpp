@@ -1,4 +1,5 @@
 #include "ggml.h"
+#include "ggml-cpp.h"
 #include "llama.h"
 #include "llama-cpp.h"
 #include "common.h"
@@ -29,6 +30,7 @@ struct test_args {
 
 struct test_params {
     llama_model_ptr model;
+    std::string device;
 };
 
 static llama_model_ptr load_model(const test_args & args) {
@@ -1149,6 +1151,63 @@ static void test_min_p_threshold(const test_params & params) {
     }
 }
 
+static void test_min_p_lower_cutoff(const test_params & params) {
+    // With p=0.5 this maximum gives a cutoff of zero after binary32 addition.
+    const uint32_t words[] = { 0x3f317218, 0x80000001, 0, 0x80000000, 1, 0x807fffff, 0x00800000, 0x007fffff };
+    const uint32_t expected[] = { words[0], 0xff800000, 0, 0x80000000, 1, 0xff800000, 0x00800000, 0x007fffff };
+    const size_t period = sizeof(words)/sizeof(words[0]);
+    std::vector<uint32_t> row(128*1024); // same width as the sampler's backend support probe
+    for (size_t j = 0; j < row.size(); ++j) {
+        row[j] = words[j % period];
+    }
+    for (size_t i = 0; i < ggml_backend_dev_count(); ++i) {
+        auto * dev = ggml_backend_dev_get(i);
+        auto * reg = ggml_backend_dev_backend_reg(dev);
+        if (!reg || !ggml_backend_reg_get_proc_address(reg, "ggml_mask_below")) {
+            continue;
+        }
+        const auto type = ggml_backend_dev_type(dev);
+        if ((params.device == "cpu" && type != GGML_BACKEND_DEVICE_TYPE_CPU) ||
+            (params.device == "gpu" && type != GGML_BACKEND_DEVICE_TYPE_GPU)) {
+            continue;
+        }
+
+        ggml_backend_ptr backend(ggml_backend_dev_init(dev, nullptr));
+        GGML_ASSERT(backend);
+        llama_sampler_ptr sampler(llama_sampler_init_min_p(0.5f, 0));
+        const bool initialized = sampler->iface->backend_init(sampler.get(), ggml_backend_get_default_buffer_type(backend.get()), 1);
+        constexpr int nodes = 32;
+        ggml_context_ptr ctx(ggml_init({nodes*ggml_tensor_overhead() + ggml_graph_overhead_custom(nodes, false), nullptr, true}));
+        GGML_ASSERT(ctx);
+        auto * graph = ggml_new_graph_custom(ctx.get(), nodes, false);
+        auto * input = ggml_new_tensor_1d(ctx.get(), GGML_TYPE_F32, row.size());
+        auto * ids = ggml_new_tensor_1d(ctx.get(), GGML_TYPE_I32, row.size());
+        llama_sampler_data data{input, nullptr, nullptr, ids};
+        sampler->iface->backend_apply(sampler.get(), ctx.get(), graph, &data);
+        ggml_build_forward_expand(graph, data.logits);
+        ggml_build_forward_expand(graph, data.candidates);
+        bool supported = true;
+        for (int j = 0; j < ggml_graph_n_nodes(graph); ++j) {
+            supported = supported && ggml_backend_dev_supports_op(dev, ggml_graph_node(graph, j));
+        }
+        GGML_ASSERT(initialized == supported);
+        if (!supported) {
+            continue;
+        }
+        ggml_backend_buffer_ptr buffer(ggml_backend_alloc_ctx_tensors(ctx.get(), backend.get()));
+        GGML_ASSERT(buffer);
+        ggml_backend_tensor_set(input, row.data(), 0, ggml_nbytes(input));
+        GGML_ASSERT(ggml_backend_graph_compute(backend.get(), graph) == GGML_STATUS_SUCCESS);
+        std::vector<uint32_t> result(row.size());
+        GGML_ASSERT(ggml_nbytes(data.logits) == result.size()*sizeof(uint32_t));
+        ggml_backend_tensor_get(data.logits, result.data(), 0, ggml_nbytes(data.logits));
+        for (size_t j = 0; j < result.size(); ++j) {
+            GGML_ASSERT(result[j] == expected[j % period]);
+        }
+        printf("min-p lower cutoff: %s kept exact words\n", ggml_backend_dev_name(dev));
+    }
+}
+
 static void test_min_p_above_one(const test_params & params) {
     const std::string prompt = "Hello";
     const auto logits = decode_raw_logits(params, prompt);
@@ -2133,6 +2192,7 @@ static const backend_test_case BACKEND_TESTS[] = {
     { "test_top_p",                  test_top_p,                  true },
     { "test_min_p",                  test_min_p,                  true },
     { "test_min_p_threshold",        test_min_p_threshold,        true },
+    { "test_min_p_lower_cutoff",     test_min_p_lower_cutoff,     true },
     { "test_min_p_above_one",        test_min_p_above_one,        true },
     { "test_logit_bias",             test_logit_bias,             true },
     { "test_penalties",              test_penalties,              true },
@@ -2288,7 +2348,8 @@ int main(int argc, char ** argv) {
     llama_backend_init();
 
     test_params params = {
-        /*.model =*/ load_model(args),
+        /*.model  =*/ load_model(args),
+        /*.device =*/ args.device,
     };
 
     const std::vector<const backend_test_case *> tests = collect_tests_to_run(args.test);
