@@ -22,3 +22,24 @@ def test_shard_alignment(tmp_path, alignment):
         reader = GGUFReader(shard)
         assert reader.alignment == alignment
         assert [t.data.tolist() for t in reader.tensors] == [[2 * i + 1], [2 * i + 2]]
+
+
+@pytest.mark.parametrize("small_first_shard", [False, True])
+def test_spooled_tensor_shards(tmp_path, small_first_shard):
+    path = tmp_path / "model.gguf"
+    writer = GGUFWriter(path, "llama", use_temp_file=True, split_max_tensors=2, small_first_shard=small_first_shard)
+    data = [np.arange(n, dtype=np.int8) for n in [3, 65, 17, 0, 9]]
+    for i, values in enumerate(data):
+        writer.add_tensor(f"tensor{i}", values)
+    writer.add_custom_alignment(64)
+    writer.write_header_to_file()
+    writer.write_kv_data_to_file()
+    writer.write_tensors_to_file()
+    writer.close()
+
+    shards = [GGUFReader(shard) for shard in writer.format_shard_names(path)]
+    assert [len(shard.tensors) for shard in shards] == ([0] if small_first_shard else []) + [2, 2, 1]
+    tensors = [tensor for shard in shards for tensor in shard.tensors]
+    for i, tensor in enumerate(tensors):
+        assert tensor.name == f"tensor{i}"
+        np.testing.assert_array_equal(tensor.data, data[i])
