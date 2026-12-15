@@ -4,7 +4,7 @@
 
 #include <cstdio>
 #include <string>
-#include <map>
+#include <utility>
 #include <vector>
 #include <fstream>
 #include <thread>
@@ -56,7 +56,7 @@
 //    return _k_tests;
 //}
 
-using llama_tests = std::map<std::string, std::vector<llama_token>>;
+using llama_tests = std::vector<std::pair<std::string, std::vector<llama_token>>>;
 
 static llama_tests read_tests(const std::string & fname_inp, const std::string & fname_out) {
     llama_tests tests;
@@ -101,7 +101,6 @@ static llama_tests read_tests(const std::string & fname_inp, const std::string &
     }
 
     for (size_t i = 0; i < sinp.size(); ++i) {
-        const std::string & s = sinp[i];
         const std::string & o = string_strip(sout[i]);
 
         std::vector<llama_token> toks;
@@ -117,7 +116,7 @@ static llama_tests read_tests(const std::string & fname_inp, const std::string &
             pos = next + 1;
         }
 
-        tests[s] = toks;
+        tests.emplace_back(std::move(sinp[i]), std::move(toks));
     }
 
     return tests;

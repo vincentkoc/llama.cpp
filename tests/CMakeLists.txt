@@ -144,6 +144,9 @@ llama_build_and_test(test-tokenizer-phi3.cpp LABEL behavior LINK llama ARGS
 # build test-tokenizer-0 target once and add many tests
 llama_build(test-tokenizer-0.cpp)
 
+llama_test_cmd(python3 NAME test-tokenizer-0-duplicate-inputs LABEL behavior
+    ARGS ${CMAKE_CURRENT_SOURCE_DIR}/test-tokenizer-0-duplicates.py $<TARGET_FILE:test-tokenizer-0> ${PROJECT_SOURCE_DIR}/models/ggml-vocab-llama-spm.gguf)
+
 llama_test(test-tokenizer-0 NAME test-tokenizer-0-bert-bge        LABEL behavior  ARGS ${PROJECT_SOURCE_DIR}/models/ggml-vocab-bert-bge.gguf)
 llama_test(test-tokenizer-0 NAME test-tokenizer-0-command-r       LABEL behavior  ARGS ${PROJECT_SOURCE_DIR}/models/ggml-vocab-command-r.gguf)
 llama_test(test-tokenizer-0 NAME test-tokenizer-0-deepseek-coder  LABEL behavior  ARGS ${PROJECT_SOURCE_DIR}/models/ggml-vocab-deepseek-coder.gguf)
