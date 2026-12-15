@@ -339,10 +339,11 @@ set_tests_properties(test-llama-context-model PROPERTIES FIXTURES_REQUIRED test-
 llama_build_and_test(test-results-nmse.cpp LABEL behavior)
 
 if (LLAMA_BUILD_TOOLS AND NOT EMSCRIPTEN AND NOT CMAKE_CROSSCOMPILING)
+    llama_build(test-results-layout.cpp LINK ggml)
     llama_test_cmd(python3
         NAME test-results-write
         LABEL "python model behavior"
-        ARGS "${CMAKE_CURRENT_SOURCE_DIR}/test_results_write.py" $<TARGET_FILE:llama-results> "${MODEL_DEST}"
+        ARGS "${CMAKE_CURRENT_SOURCE_DIR}/test_results_write.py" $<TARGET_FILE:llama-results> "${MODEL_DEST}" $<TARGET_FILE:test-results-layout>
     )
     set_tests_properties(test-results-write PROPERTIES FIXTURES_REQUIRED test-download-model)
 endif()

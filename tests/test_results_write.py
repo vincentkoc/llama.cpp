@@ -6,10 +6,11 @@ import sys
 import tempfile
 
 
-def check(binary, model, work):
+def check(binary, model, layout, work):
     cmd = [binary, "--offline", "-m", model, "-ngl", "0", "-t", "1", "-c", "64", "-p", "hello world", "--output"]
     result = work / "results.gguf"
     subprocess.run([*cmd, result], check=True, timeout=60)
+    subprocess.run([layout, model, result], check=True, timeout=60)
     subprocess.run([*cmd, result, "--check"], check=True, timeout=60)
 
     # The last alignment block contains F32 logits from the stories15M fixture.

@@ -146,7 +146,7 @@ int main(int argc, char ** argv) {
         gguf_add_tensor(gguf_ctx.get(), t_tokens);
     }
     {
-        ggml_tensor * t_logits = ggml_new_tensor_2d(ggml_ctx_calc.get(), GGML_TYPE_F32, tokens_calc.size(), n_vocab);
+        ggml_tensor * t_logits = ggml_new_tensor_2d(ggml_ctx_calc.get(), GGML_TYPE_F32, n_vocab, tokens_calc.size());
         ggml_set_name(t_logits, "logits");
         float * logits_data = ggml_get_data_f32(t_logits);
         for (uint32_t i = 0; i < tokens_calc.size(); i++) {
