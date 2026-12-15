@@ -553,15 +553,8 @@ void llama_kv_cache::seq_cp(llama_seq_id seq_id_src, llama_seq_id seq_id_dst, ll
 
     // cross-stream sequence copies require to copy the actual buffer data
 
-    bool is_full = true;
-
-    if (p0 > 0 && p0 + 1 < (int) get_size()) {
-        is_full = false;
-    }
-
-    if (p1 > 0 && p1 + 1 < (int) get_size()) {
-        is_full = false;
-    }
+    const int64_t last = int64_t(get_size()) - 1;
+    const bool is_full = (p0 <= 0 || p0 >= last) && (p1 <= 0 || p1 >= last);
 
     GGML_ASSERT(is_full && "seq_cp() is only supported for full KV buffers");
 
