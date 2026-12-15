@@ -281,7 +281,7 @@ struct lora_merge_ctx {
         size_t len = ggml_nbytes(base);
         base_model.read_tensor_data(base->name, read_buf);
         fout.write((char* )read_buf.data(), len);
-        zeros(fout, GGML_PAD(len, GGUF_DEFAULT_ALIGNMENT) - len);
+        zeros(fout, GGML_PAD(len, gguf_get_alignment(ctx_out)) - len);
     }
 
     void merge_tensor(struct ggml_tensor * base, struct ggml_tensor * out) {
@@ -394,7 +394,7 @@ struct lora_merge_ctx {
             }
             ggml_backend_tensor_get(result, read_buf.data(), 0, len);
             fout.write((char* )read_buf.data(), len);
-            zeros(fout, GGML_PAD(len, GGUF_DEFAULT_ALIGNMENT) - len);
+            zeros(fout, GGML_PAD(len, gguf_get_alignment(ctx_out)) - len);
         }
 
         ggml_free(ctx);

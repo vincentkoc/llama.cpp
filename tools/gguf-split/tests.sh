@@ -23,6 +23,8 @@ MAIN=$1/llama-completion
 WORK_PATH=$TMP_DIR/gguf-split
 ROOT_DIR=$(realpath $(dirname $0)/../../)
 
+python3 "$ROOT_DIR/tools/gguf-split/test_alignment.py" "$SPLIT"
+
 mkdir -p "$WORK_PATH"
 
 # Clean up in case of previously failed test
