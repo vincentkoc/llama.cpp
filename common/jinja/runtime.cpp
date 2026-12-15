@@ -831,29 +831,32 @@ value member_expression::execute_impl(context & ctx) const {
         // syntax: obj[expr]
         JJ_DEBUG("Member expression, computing property type %s", this->property->type().c_str());
 
-        int64_t arr_size = 0;
-        if (is_val<value_array>(object)) {
-            arr_size = object->as_array().size();
-        } else if (is_val<value_string>(object)) {
-            arr_size = object->as_string().length();
-        }
-
         if (is_stmt<slice_expression>(this->property)) {
             auto s = cast_stmt<slice_expression>(this->property);
-            value step_val  = s->step_expr  ? s->step_expr->execute(ctx)  : mk_val<value_int>(1);
-            value start_val = s->start_expr ? s->start_expr->execute(ctx) : (step_val->as_int() < 0 ? mk_val<value_int>(arr_size - 1) : mk_val<value_int>(0));
-            value stop_val  = s->stop_expr  ? s->stop_expr->execute(ctx)  : (step_val->as_int() < 0 ? mk_val<value_int>(-1) : mk_val<value_int>(arr_size));
+            const auto start_val = s->start_expr ? s->start_expr->execute(ctx) : nullptr;
+            const auto stop_val  = s->stop_expr  ? s->stop_expr->execute(ctx)  : nullptr;
+            const auto step_val  = s->step_expr  ? s->step_expr->execute(ctx)  : nullptr;
 
-            // translate to function call: obj.slice(start, stop, step)
-            JJ_DEBUG("Member expression is a slice: start %s, stop %s, step %s",
-                     start_val->as_repr().c_str(),
-                     stop_val->as_repr().c_str(),
-                     step_val->as_repr().c_str());
+            auto bound = [](const value & val, int64_t fallback) {
+                if (!val || is_val<value_none>(val)) {
+                    return fallback;
+                }
+                if (!is_val<value_int>(val) && !is_val<value_bool>(val)) {
+                    throw raised_exception("slice indices must be integers or none");
+                }
+                return val->as_int();
+            };
+            const int64_t step = bound(step_val, 1);
+            if (step == 0) {
+                throw raised_exception("slice step cannot be zero");
+            }
+
+            // The slice clips omitted bounds to the ends of the sequence.
             auto slice_func = try_builtin_func(ctx, "slice", object);
             func_args args(ctx);
-            args.push_back(start_val);
-            args.push_back(stop_val);
-            args.push_back(step_val);
+            args.push_back(mk_val<value_int>(bound(start_val, step < 0 ? INT64_MAX : 0)));
+            args.push_back(mk_val<value_int>(bound(stop_val, step < 0 ? INT64_MIN : INT64_MAX)));
+            args.push_back(mk_val<value_int>(step));
             return slice_func->invoke(args);
         } else {
             property = this->property->execute(ctx);

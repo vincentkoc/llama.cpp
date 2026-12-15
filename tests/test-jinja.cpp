@@ -608,6 +608,30 @@ static void test_expressions(testing & t) {
         "fdb"
     );
 
+    test_template(t, "reverse slice bounds",
+        "{{ s[::-1] }}|{{ s[:-1:-1] }}|{{ s[-20::-1] }}|{{ s[20:-20:-2] }}",
+        {{"s", "abcdef"}},
+        "fedcba|||fdb"
+    );
+
+    test_template(t, "slice with none and boolean bounds",
+        "{{ a[none:none:-2]|string }}|{{ a[true:none:none]|string }}|{{ a[false:true]|string }}",
+        {{"a", json::array({0, 1, 2, 3})}},
+        "[3, 1]|[1, 2, 3]|[0]"
+    );
+
+    test_template_error(t, "evaluate stop before validating start",
+        "{{ 'abc'['bad':raise_exception('stop ran')] }}", "Jinja Exception: stop ran");
+    test_template_error(t, "validate zero step before start",
+        "{{ 'abc'['bad'::0] }}", "slice step cannot be zero");
+
+    test_template(t, "slice expression evaluation order",
+        "{% set ns = namespace(n=0) %}{% macro next() %}{% set ns.n = ns.n + 1 %}{{ ns.n }}{% endmacro %}"
+        "{{ s[next()|int:next()|int:next()|int] }}",
+        {{"s", "abcd"}},
+        "b"
+    );
+
     test_template(t, "string slice negative start and step",
         "{{ 'abcdef'[-1:1:-1] }}",
         json::object(),
