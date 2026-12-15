@@ -316,6 +316,9 @@ llama_build_and_test(
     LABEL behavior
 )
 
+add_test(NAME test-ui-assets COMMAND ${CMAKE_COMMAND} -P ${CMAKE_CURRENT_SOURCE_DIR}/test-ui-assets.cmake)
+set_tests_properties(test-ui-assets PROPERTIES LABELS behavior)
+
 if (NOT ${CMAKE_SYSTEM_PROCESSOR} MATCHES "s390x")
     set(MODEL_NAME "tinyllamas/stories15M-q4_0.gguf")
     set(MODEL_HASH "SHA256=66967fbece6dbe97886593fdbb73589584927e29119ec31f08090732d1861739")

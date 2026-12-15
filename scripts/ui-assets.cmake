@@ -61,14 +61,21 @@ function(mime_from_ext name out_var)
     set(${out_var} "${m}" PARENT_SCOPE)
 endfunction()
 
-# Fail when a dist tree is present but is missing files the UI needs at
-# runtime; catches truncated/stale asset trees early with a useful message.
-function(ui_validate_assets files in_dir)
-    list(LENGTH files n_assets)
-    if(n_assets EQUAL 0)
-        return()
+function(ui_asset_files dist_dir out_var)
+    set(assets "")
+    if(NOT "${dist_dir}" STREQUAL "" AND EXISTS "${dist_dir}/index.html")
+        file(GLOB_RECURSE assets
+            LIST_DIRECTORIES false
+            RELATIVE "${dist_dir}"
+            "${dist_dir}/*")
+        list(FILTER assets EXCLUDE REGEX "^_gzip/")
+        list(SORT assets)
     endif()
 
+    set(${out_var} "${assets}" PARENT_SCOPE)
+endfunction()
+
+function(ui_missing_assets files out_var)
     set(found_index FALSE)
     set(found_manifest FALSE)
     set(found_sw FALSE)
@@ -125,6 +132,14 @@ function(ui_validate_assets files in_dir)
         list(APPEND missing "workbox[hash].js")
     endif()
 
+    set(${out_var} "${missing}" PARENT_SCOPE)
+endfunction()
+
+function(ui_validate_assets files in_dir)
+    if(NOT files)
+        return()
+    endif()
+    ui_missing_assets("${files}" missing)
     if(missing)
         set(listing "")
         foreach(f ${files})
@@ -146,17 +161,7 @@ endfunction()
 function(emit_files dist_dir)
     set(UI_TEMPLATE_DIR "${LLAMA_SOURCE_DIR}/tools/ui")
 
-    # Collect the asset list once and reuse it for the fingerprint,
-    # validation, compression and embedding.
-    set(assets "")
-    if(EXISTS "${dist_dir}/index.html")
-        file(GLOB_RECURSE assets
-            LIST_DIRECTORIES false
-            RELATIVE "${dist_dir}"
-            "${dist_dir}/*")
-        list(FILTER assets EXCLUDE REGEX "^_gzip/")
-        list(SORT assets)
-    endif()
+    ui_asset_files("${dist_dir}" assets)
 
     if(LLAMA_UI_GZIP AND NOT DEFINED ENV{SOURCE_DATE_EPOCH})
         # Zero the gzip header timestamp so identical inputs give identical
@@ -198,7 +203,7 @@ function(emit_files dist_dir)
     set(embed_dir "${dist_dir}")
     set(use_gzip FALSE)
 
-    if(EXISTS "${dist_dir}/index.html")
+    if(assets)
         if(EXISTS "${dist_dir}/_gzip")
             # a _gzip tree inside dist_dir can only be a leftover from an
             # older version of this script that staged it there
@@ -428,7 +433,90 @@ function(resolve_version out_var)
     set(${out_var} "" PARENT_SCOPE)
 endfunction()
 
-function(hf_download version out_var out_resolved)
+function(ui_check_dist dist_dir out_var)
+    ui_asset_files("${dist_dir}" assets)
+    ui_missing_assets("${assets}" missing)
+    if(NOT missing)
+        if(LLAMA_UI_GZIP)
+            set(assets index.html)
+        endif()
+        foreach(asset IN LISTS assets)
+            file(SIZE "${dist_dir}/${asset}" size)
+            if(size EQUAL 0)
+                list(APPEND missing "${asset} (empty)")
+            endif()
+        endforeach()
+    endif()
+    set(${out_var} "${missing}" PARENT_SCOPE)
+endfunction()
+
+function(ui_cached_version stamp_key out_var)
+    set(${out_var} FALSE PARENT_SCOPE)
+    if(EXISTS "${STAMP_FILE}")
+        file(READ "${STAMP_FILE}" stamped)
+        string(STRIP "${stamped}" stamped)
+        if(stamped STREQUAL stamp_key)
+            ui_check_dist("${DIST_DIR}" missing)
+            if(NOT missing)
+                set(${out_var} TRUE PARENT_SCOPE)
+            endif()
+        endif()
+    endif()
+endfunction()
+
+# A pending stamp belongs to the staged tree. Publish it only after that tree
+# has replaced dist, or discard it when restoring the previous directory.
+function(ui_recover_dist)
+    set(stage "${UI_BINARY_DIR}/.ui-staging")
+    set(previous "${UI_BINARY_DIR}/.ui-previous")
+    if(EXISTS "${STAMP_FILE}.new")
+        if(EXISTS "${DIST_DIR}" AND NOT EXISTS "${stage}")
+            file(RENAME "${STAMP_FILE}.new" "${STAMP_FILE}")
+        else()
+            file(REMOVE "${STAMP_FILE}.new")
+        endif()
+    endif()
+    if(EXISTS "${previous}")
+        if(EXISTS "${DIST_DIR}")
+            file(REMOVE_RECURSE "${previous}")
+        else()
+            file(RENAME "${previous}" "${DIST_DIR}")
+        endif()
+    endif()
+    file(REMOVE_RECURSE "${stage}")
+endfunction()
+
+function(ui_install_archive archive resolved stamp_key out_var)
+    set(${out_var} FALSE PARENT_SCOPE)
+    set(stage "${UI_BINARY_DIR}/.ui-staging")
+    file(REMOVE_RECURSE "${stage}")
+    file(MAKE_DIRECTORY "${stage}")
+    execute_process(COMMAND "${CMAKE_COMMAND}" -E tar xf "${archive}"
+        WORKING_DIRECTORY "${stage}" RESULT_VARIABLE rc)
+    if(NOT rc EQUAL 0)
+        message(STATUS "UI: could not extract archive from ${resolved}")
+        file(REMOVE_RECURSE "${stage}")
+        return()
+    endif()
+    ui_check_dist("${stage}" missing)
+    if(missing)
+        list(JOIN missing ", " missing)
+        message(STATUS "UI: archive from ${resolved} is missing required assets: ${missing}")
+        file(REMOVE_RECURSE "${stage}")
+        return()
+    endif()
+
+    file(WRITE "${STAMP_FILE}.new" "${stamp_key}")
+    if(EXISTS "${DIST_DIR}")
+        file(RENAME "${DIST_DIR}" "${UI_BINARY_DIR}/.ui-previous")
+    endif()
+    file(RENAME "${stage}" "${DIST_DIR}")
+    file(RENAME "${STAMP_FILE}.new" "${STAMP_FILE}")
+    file(REMOVE_RECURSE "${UI_BINARY_DIR}/.ui-previous")
+    set(${out_var} TRUE PARENT_SCOPE)
+endfunction()
+
+function(hf_download version stamp_key out_var out_resolved)
     set(${out_var}      FALSE PARENT_SCOPE)
     set(${out_resolved} ""    PARENT_SCOPE)
 
@@ -499,14 +587,8 @@ function(hf_download version out_var out_resolved)
             endif()
         endif()
 
-        # Remove the stamp with the dist tree it describes, together.
-        file(REMOVE "${STAMP_FILE}")
-        file(REMOVE_RECURSE "${DIST_DIR}")
-
-        file(ARCHIVE_EXTRACT INPUT "${archive}" DESTINATION "${DIST_DIR}")
-
-        if(NOT EXISTS "${DIST_DIR}/index.html")
-            message(STATUS "UI: archive from ${resolved} is missing required assets")
+        ui_install_archive("${archive}" "${resolved}" "${stamp_key}" installed)
+        if(NOT installed)
             continue()
         endif()
 
@@ -516,6 +598,16 @@ function(hf_download version out_var out_resolved)
         return()
     endforeach()
 endfunction()
+
+if(NOT CMAKE_SCRIPT_MODE_FILE STREQUAL CMAKE_CURRENT_LIST_FILE)
+    return()
+endif()
+
+if(NOT UI_BINARY_DIR)
+    message(FATAL_ERROR "UI: missing build directory")
+endif()
+file(LOCK "${UI_BINARY_DIR}/.ui-assets.lock" GUARD PROCESS)
+ui_recover_dist()
 
 # ---------------------------------------------------------------------------
 # 1. Priority 1: pre-built assets supplied in tools/ui/dist
@@ -551,21 +643,16 @@ if(NOT provisioned AND HF_ENABLED)
     set(stamp_key "${HF_BUCKET}|${VERSION}")
 
     set(stamp_ok FALSE)
-    if(EXISTS "${STAMP_FILE}" AND EXISTS "${DIST_DIR}/index.html" AND NOT "${VERSION}" STREQUAL "")
-        file(READ "${STAMP_FILE}" stamped)
-        string(STRIP "${stamped}" stamped)
-        if(stamped STREQUAL "${stamp_key}")
-            set(stamp_ok TRUE)
-        endif()
+    if(NOT "${VERSION}" STREQUAL "")
+        ui_cached_version("${stamp_key}" stamp_ok)
     endif()
 
     if(stamp_ok)
         message(STATUS "UI: HF stamp matches '${stamp_key}', skipping HF fetch")
         set(provisioned TRUE)
     else()
-        hf_download("${VERSION}" HF_OK HF_RESOLVED)
+        hf_download("${VERSION}" "${stamp_key}" HF_OK HF_RESOLVED)
         if(HF_OK)
-            file(WRITE "${STAMP_FILE}" "${stamp_key}")
             message(STATUS "UI: HF download succeeded, stamp updated (${stamp_key}, resolved: ${HF_RESOLVED})")
             set(provisioned TRUE)
         else()
@@ -578,7 +665,8 @@ endif()
 # 4. Fallback: warn about stale or missing assets, then emit whatever we have
 # ---------------------------------------------------------------------------
 if(NOT provisioned)
-    if(EXISTS "${DIST_DIR}/index.html")
+    ui_check_dist("${DIST_DIR}" missing)
+    if(NOT missing)
         message(WARNING "UI: provisioning failed; embedding stale assets from ${DIST_DIR}")
     else()
         message(WARNING "UI: no assets available - building without an embedded UI. "
@@ -586,6 +674,8 @@ if(NOT provisioned)
                         "from a llama.cpp release at "
                         "https://github.com/ggml-org/llama.cpp/releases and "
                         "extract to tools/ui/dist.")
+        emit_files("")
+        return()
     endif()
 endif()
 
