@@ -258,14 +258,20 @@ class Q4_0(__Quant, qtype=GGMLQuantizationType.Q4_0):
         return (d * qs.astype(np.float32))
 
 
+def _block_extrema(blocks: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    # The reference keeps the first equal value, including the sign of zero.
+    rows = np.arange(blocks.shape[0])
+    minimum = blocks[rows, blocks.argmin(axis=-1)]
+    maximum = blocks[rows, blocks.argmax(axis=-1)]
+    return minimum[:, None], maximum[:, None]
+
+
 class Q4_1(__Quant, qtype=GGMLQuantizationType.Q4_1):
     @classmethod
     def quantize_blocks(cls, blocks: np.ndarray) -> np.ndarray:
         n_blocks = blocks.shape[0]
 
-        max = blocks.max(axis=-1, keepdims=True)
-        min = blocks.min(axis=-1, keepdims=True)
-
+        min, max = _block_extrema(blocks)
         d = (max - min) / 15
         with np.errstate(divide="ignore"):
             id = np.where(d == 0, 0, 1 / d)
@@ -339,9 +345,7 @@ class Q5_1(__Quant, qtype=GGMLQuantizationType.Q5_1):
     def quantize_blocks(cls, blocks: np.ndarray) -> np.ndarray:
         n_blocks = blocks.shape[0]
 
-        max = blocks.max(axis=-1, keepdims=True)
-        min = blocks.min(axis=-1, keepdims=True)
-
+        min, max = _block_extrema(blocks)
         d = (max - min) / 31
         with np.errstate(divide="ignore"):
             id = np.where(d == 0, 0, 1 / d)

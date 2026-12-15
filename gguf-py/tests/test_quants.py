@@ -41,6 +41,24 @@ def test_signed_zero_blocks():
         assert gguf.quantize(rows, qtype).tobytes() == (scale + payload) * len(rows)
 
 
+def test_affine_quantization_zero_minimum():
+    rows = np.array([
+        [0.0, -0.0] * 16,
+        [-0.0, 0.0] * 16,
+        [2.0, 0.0, 3.0, -0.0] * 8,
+        [2.0, -0.0, 3.0, 0.0] * 8,
+    ], dtype=np.float32)
+
+    for qtype in (GGMLQuantizationType.Q4_1, GGMLQuantizationType.Q5_1):
+        encoded = gguf.quantize(rows, qtype)
+        for i, minimum in enumerate((0.0, -0.0, 0.0, -0.0)):
+            assert encoded[i, 2:4].tobytes() == np.float16(minimum).tobytes()
+        assert encoded[:2, :2].tobytes() == bytes(4)
+        assert encoded[:2, 4:].tobytes() == bytes(encoded[:2, 4:].size)
+        assert encoded[2, :2].tobytes() == encoded[3, :2].tobytes()
+        assert encoded[2, 4:].tobytes() == encoded[3, 4:].tobytes()
+
+
 class ggml_init_params(ctypes.Structure):
     _fields_ = [
         ("mem_size", ctypes.c_size_t),
