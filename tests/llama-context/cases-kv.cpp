@@ -157,6 +157,45 @@ struct case_seq_rm_isolated : ctx_test {
     }
 };
 
+struct case_seq_cp_overlap : ctx_test {
+    const char * name() const override { return "cp_overlap"; }
+
+    const char * description() const override {
+        return "copying overlapping ranges keeps each selected cell in both sequences";
+    }
+
+    std::string skip_reason(model_run & mr) const override {
+        char arch_name[64] = {};
+        llama_model_meta_val_str(mr.model, "general.architecture", arch_name, sizeof(arch_name));
+        return llama_arch_from_string(arch_name) == LLM_ARCH_LLAMA && llama_model_n_swa(mr.model) == 0
+            ? "" : "requires a dense Llama KV cache";
+    }
+
+    case_result run(model_run & mr) const override {
+        ctx_opts opts;
+        opts.n_ctx      = 32;
+        opts.n_batch    = 3;
+        opts.n_seq_max  = 2;
+        opts.kv_unified = 1;
+
+        auto ctx = mr.ctx(opts);
+        CTX_REQUIRE(ctx, "failed to create context");
+        const int n_vocab = llama_vocab_n_tokens(llama_model_get_vocab(mr.model));
+        CTX_REQUIRE(decode_gen(ctx.get(), n_vocab, 0, 0, 3), "failed to populate sequence 0");
+        auto mem = llama_get_memory(ctx.get());
+        llama_memory_seq_cp(mem, 0, 1, 0, 2);
+        llama_memory_seq_cp(mem, 0, 1, 1, 3);
+        for (llama_seq_id id = 0; id < 2; ++id) {
+            CTX_REQUIRE(llama_memory_seq_pos_min(mem, id) == 0 && llama_memory_seq_pos_max(mem, id) == 2, "copy missed an endpoint");
+            CTX_REQUIRE(llama_memory_seq_rm(mem, id, 0, 1), "failed to remove the first position");
+            CTX_REQUIRE(llama_memory_seq_pos_min(mem, id) == 1, "copy lost the overlapping position");
+        }
+        CTX_REQUIRE(llama_memory_seq_rm(mem, 1, 1, 2), "failed to remove the overlapping position");
+        CTX_REQUIRE(llama_memory_seq_pos_min(mem, 1) == 2 && llama_memory_seq_pos_min(mem, 0) == 1, "overlapping position has the wrong owner");
+        return case_result::pass();
+    }
+};
+
 // - load the state saved by the baseline case
 // - replay its last token
 // - generate again and compare against the baseline logits
@@ -1016,6 +1055,7 @@ std::vector<ctx_test_ptr> make_kv_cases() {
     cases.push_back(std::make_unique<case_baseline>());
     cases.push_back(std::make_unique<case_prompt_checkpoint>());
     cases.push_back(std::make_unique<case_seq_rm_isolated>());
+    cases.push_back(std::make_unique<case_seq_cp_overlap>());
     cases.push_back(std::make_unique<case_state_load>());
     cases.push_back(std::make_unique<case_seq_cp>(false));
     cases.push_back(std::make_unique<case_seq_cp>(true));
