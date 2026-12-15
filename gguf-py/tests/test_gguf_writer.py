@@ -1,7 +1,10 @@
+import sys
+
 import numpy as np
 import pytest
 
-from gguf import GGUFReader, GGUFWriter
+from gguf import GGUF_DEFAULT_ALIGNMENT, GGUFReader, GGUFWriter, Keys
+from gguf.scripts import gguf_new_metadata
 
 
 @pytest.mark.parametrize("n_expert", [0, 1, 8])
@@ -31,6 +34,35 @@ def test_shard_alignment(tmp_path, alignment):
         reader = GGUFReader(shard)
         assert reader.alignment == alignment
         assert [t.data.tolist() for t in reader.tensors] == [[2 * i + 1], [2 * i + 2]]
+
+
+@pytest.mark.parametrize("remove_alignment", [False, True])
+def test_new_metadata_alignment(tmp_path, monkeypatch, remove_alignment):
+    source = tmp_path / "input.gguf"
+    target = tmp_path / "output.gguf"
+    writer = GGUFWriter(source, "llama")
+    writer.add_custom_alignment(64)
+    data = [np.array([1, 2, 3, 4], dtype=np.int8), np.array([5, 6, 7, 8], dtype=np.int8)]
+    for i, values in enumerate(data):
+        writer.add_tensor(f"weight{i}", values)
+    writer.write_header_to_file()
+    writer.write_kv_data_to_file()
+    writer.write_tensors_to_file()
+    writer.close()
+
+    args = ["gguf-new-metadata", str(source), str(target), "--force"]
+    if remove_alignment:
+        args.extend(["--remove-metadata", Keys.General.ALIGNMENT])
+    monkeypatch.setattr(sys, "argv", args)
+    gguf_new_metadata.main()
+
+    reader = GGUFReader(target)
+    alignment = GGUF_DEFAULT_ALIGNMENT if remove_alignment else 64
+    assert (Keys.General.ALIGNMENT in reader.fields) == (not remove_alignment)
+    assert reader.alignment == alignment
+    assert [t.data_offset - reader.data_offset for t in reader.tensors] == [0, alignment]
+    for tensor, values in zip(reader.tensors, data):
+        np.testing.assert_array_equal(tensor.data, values)
 
 
 @pytest.mark.parametrize("small_first_shard", [False, True])

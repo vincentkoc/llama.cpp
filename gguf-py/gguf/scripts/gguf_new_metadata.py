@@ -81,6 +81,9 @@ def copy_with_new_metadata(reader: gguf.GGUFReader, writer: gguf.GGUFWriter, new
         logger.debug(f'Adding {key}: "{val.value}" {val.description}')
         writer.add_key_value(key, val.value, val.type)
 
+    alignment = writer.kv_data[0].get(gguf.Keys.General.ALIGNMENT)
+    writer.data_alignment = alignment.value if alignment is not None else gguf.GGUF_DEFAULT_ALIGNMENT
+
     total_bytes = 0
 
     for tensor in reader.tensors:
@@ -203,11 +206,6 @@ def main() -> None:
 
     logger.info(f'* Writing: {args.output}')
     writer = gguf.GGUFWriter(args.output, arch=arch, endianess=reader.endianess)
-
-    alignment = get_field_data(reader, gguf.Keys.General.ALIGNMENT)
-    if alignment is not None:
-        logger.debug(f'Setting custom alignment: {alignment}')
-        writer.data_alignment = alignment
 
     copy_with_new_metadata(reader, writer, new_metadata, remove_metadata)
 
