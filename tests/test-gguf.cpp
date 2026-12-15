@@ -1523,12 +1523,20 @@ static void print_usage() {
     printf("  if no seed is unspecified then a random seed is used\n");
 }
 
+static void test_large_row_size() {
+    const size_t blocks = SIZE_MAX / 64;
+    const int64_t elements = (int64_t) (blocks * 32);
+    GGML_ASSERT(ggml_row_size(GGML_TYPE_Q4_0, elements) == blocks * 18);
+    GGML_ASSERT(ggml_row_size(GGML_TYPE_Q8_0, elements) == blocks * 34);
+}
+
 int main(int argc, char ** argv) {
     if (argc > 2) {
         print_usage();
         return 1;
     }
 
+    test_large_row_size();
     test_copy_binary_strings();
     test_writer_alignment();
     test_data_tensor_name();

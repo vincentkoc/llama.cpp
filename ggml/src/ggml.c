@@ -1356,8 +1356,9 @@ size_t ggml_type_size(enum ggml_type type) {
 size_t ggml_row_size(enum ggml_type type, int64_t ne) {
     assert(type >= 0);
     assert(type < GGML_TYPE_COUNT);
-    assert(ne % ggml_blck_size(type) == 0);
-    return ggml_type_size(type)*ne/ggml_blck_size(type);
+    const int64_t block_size = ggml_blck_size(type);
+    assert(ne % block_size == 0);
+    return ggml_type_size(type) * (size_t) (ne / block_size);
 }
 
 double ggml_type_sizef(enum ggml_type type) {
