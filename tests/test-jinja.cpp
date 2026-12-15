@@ -632,6 +632,12 @@ static void test_expressions(testing & t) {
         "b"
     );
 
+    test_template(t, "Unicode string slices",
+        "{{ s[1:4] }}|{{ s[::-2] }}|{{ s[-2:1:-1] }}",
+        {{"s", "a\u00e9\u4e2d\U0001f98a" "e\u0301"}},
+        "\u00e9\u4e2d\U0001f98a|\u0301\U0001f98a\u00e9|e\U0001f98a\u4e2d"
+    );
+
     test_template(t, "string slice negative start and step",
         "{{ 'abcdef'[-1:1:-1] }}",
         json::object(),
@@ -2762,6 +2768,12 @@ static void test_string_parts(testing & t) {
         jinja::runtime runtime(ctx);
         return runtime.gather_string_parts(runtime.execute(ast))->as_string();
     };
+
+    t.test("slice preserves raw bytes outside UTF-8", [&](testing & t) {
+        const std::string bytes = "\xc0\xaf\xed\xa0\x80\xf4\x90\x80\x80";
+        const auto reversed = render("{{ s[::-1] }}", {{"s", bytes}});
+        t.assert_true("raw bytes reverse individually", reversed.str() == std::string(bytes.rbegin(), bytes.rend()));
+    });
 
     t.test("merge joins only the neighbours with the same type", [](testing & t) {
         // "AB" comes from the input and merges, "-" comes from the template and must not

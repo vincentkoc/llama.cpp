@@ -83,27 +83,45 @@ void func_args::ensure_kwargs(std::initializer_list<const char *> names) const {
     }
 }
 
-/**
- * Function that mimics Python's array slicing.
- */
-template<typename T>
-static T slice(const T & array, int64_t start, int64_t stop, int64_t step = 1) {
-    const int64_t len = static_cast<int64_t>(array.size());
+template<typename F>
+static void for_slice_indices(size_t size, int64_t start, int64_t stop, int64_t step, F emit) {
+    const int64_t len = static_cast<int64_t>(size);
     const int64_t lower = step < 0 ? -1 : 0;
     const int64_t upper = step < 0 ? len - 1 : len;
     auto bound = [&](int64_t i) {
         return std::clamp(i < 0 ? len + i : i, lower, upper);
     };
 
-    T result;
     const int64_t end = bound(stop);
     for (int64_t i = bound(start); step > 0 ? i < end : i > end;) {
-        result.push_back(array[static_cast<size_t>(i)]);
+        emit(static_cast<size_t>(i));
         if (step > 0 ? step >= end - i : step <= end - i) {
             break;
         }
         i += step;
     }
+}
+
+static std::string slice_text(const std::string & text, int64_t start, int64_t stop, int64_t step) {
+    std::string result;
+    if (std::all_of(text.begin(), text.end(), [](unsigned char c) { return c < 0x80; })) {
+        for_slice_indices(text.size(), start, stop, step, [&](size_t i) { result.push_back(text[i]); });
+        return result;
+    }
+
+    static constexpr uint32_t min_scalar[] = {0, 0, 0x80, 0x800, 0x10000};
+    std::vector<size_t> offsets;
+    for (size_t pos = 0; pos < text.size();) {
+        offsets.push_back(pos);
+        const auto cp = common_parse_utf8_codepoint(text, pos);
+        const bool scalar = cp.status == utf8_parse_result::SUCCESS && cp.codepoint >= min_scalar[cp.bytes_consumed]
+            && (cp.codepoint < 0xD800 || cp.codepoint > 0xDFFF) && cp.codepoint <= 0x10FFFF;
+        pos += scalar ? cp.bytes_consumed : 1;
+    }
+    offsets.push_back(text.size());
+    for_slice_indices(offsets.size() - 1, start, stop, step, [&](size_t i) {
+        result.append(text, offsets[i], offsets[i + 1] - offsets[i]);
+    });
     return result;
 }
 
@@ -979,7 +997,7 @@ const func_builtins & value_string_t::get_builtins() const {
                 throw raised_exception("slice step cannot be zero");
             }
             auto input = args.get_pos(0);
-            auto sliced = slice(input->as_string().str(), start, stop, step);
+            auto sliced = slice_text(input->as_string().str(), start, stop, step);
             auto res = mk_val<value_string>(sliced);
             res->val_str.mark_input_based_on(input->as_string());
             return res;
@@ -1125,7 +1143,9 @@ const func_builtins & value_array_t::get_builtins() const {
             if (step == 0) {
                 throw raised_exception("slice step cannot be zero");
             }
-            auto arr = slice(val->as_array(), start, stop, step);
+            const auto & input = val->as_array();
+            std::vector<value> arr;
+            for_slice_indices(input.size(), start, stop, step, [&](size_t i) { arr.push_back(input[i]); });
             return is_val<value_tuple>(val) ? mk_val<value_tuple>(std::move(arr)) : mk_val<value_array>(std::move(arr));
         }},
         {"selectattr", select_or_reject<false, true>},
