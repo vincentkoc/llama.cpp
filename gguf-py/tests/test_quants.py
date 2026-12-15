@@ -29,6 +29,18 @@ logger = logging.getLogger("test-quants")
 c_float_p = ctypes.POINTER(ctypes.c_float)
 
 
+def test_signed_zero_blocks():
+    rows = np.zeros((3, 32), dtype=np.float32)
+    rows[1, 0] = -0.0
+    rows[2] = -0.0
+    scale = np.float16(-0.0).tobytes()
+    for qtype, payload in [
+        (GGMLQuantizationType.Q4_0, bytes([0x88]) * 16),
+        (GGMLQuantizationType.Q5_0, bytes([0xff]) * 4 + bytes(16)),
+    ]:
+        assert gguf.quantize(rows, qtype).tobytes() == (scale + payload) * len(rows)
+
+
 class ggml_init_params(ctypes.Structure):
     _fields_ = [
         ("mem_size", ctypes.c_size_t),

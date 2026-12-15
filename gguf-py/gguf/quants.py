@@ -219,15 +219,20 @@ class BF16(__Quant, qtype=GGMLQuantizationType.BF16):
         return (blocks.view(np.int16).astype(np.int32) << 16).view(np.float32)
 
 
+def _signed_absmax(blocks: np.ndarray) -> np.ndarray:
+    imax = abs(blocks).argmax(axis=-1, keepdims=True)
+    values = np.take_along_axis(blocks, imax, axis=-1)
+    # The reference keeps its initial positive zero for an all-zero block.
+    values[values == 0] = 0
+    return values
+
+
 class Q4_0(__Quant, qtype=GGMLQuantizationType.Q4_0):
     @classmethod
     def quantize_blocks(cls, blocks: np.ndarray) -> np.ndarray:
         n_blocks = blocks.shape[0]
 
-        imax = abs(blocks).argmax(axis=-1, keepdims=True)
-        max = np.take_along_axis(blocks, imax, axis=-1)
-
-        d = max / -8
+        d = _signed_absmax(blocks) / -8
         with np.errstate(divide="ignore"):
             id = np.where(d == 0, 0, 1 / d)
         qs = np.trunc((blocks * id) + np.float32(8.5), dtype=np.float32).astype(np.uint8).clip(0, 15)
@@ -295,10 +300,7 @@ class Q5_0(__Quant, qtype=GGMLQuantizationType.Q5_0):
     def quantize_blocks(cls, blocks: np.ndarray) -> np.ndarray:
         n_blocks = blocks.shape[0]
 
-        imax = abs(blocks).argmax(axis=-1, keepdims=True)
-        max = np.take_along_axis(blocks, imax, axis=-1)
-
-        d = max / -16
+        d = _signed_absmax(blocks) / -16
         with np.errstate(divide="ignore"):
             id = np.where(d == 0, 0, 1 / d)
         q = np.trunc((blocks * id) + np.float32(16.5), dtype=np.float32).astype(np.uint8).clip(0, 31)
