@@ -1762,6 +1762,39 @@ static void test_tests(testing & t) {
 }
 
 static void test_string_methods(testing & t) {
+    t.test("whitespace split keeps bytes and input marks", [](testing & t) {
+        const bool input_mark = true;
+        const std::string first = "a\xc0\xa0x";
+        const std::string nbsp = "\xc2\xa0";
+        auto check = [&](const std::string & method, bool bounded, bool second_mark, bool expected_mark,
+                         const std::vector<std::string> & expected) {
+            jinja::string input("  " + first + nbsp, input_mark);
+            input.append(jinja::string("b  c ", second_mark));
+            const auto receiver = jinja::mk_val<jinja::value_string>(input);
+            jinja::context ctx;
+            jinja::func_args args(ctx);
+            args.push_back(receiver);
+            if (bounded) {
+                args.push_back(jinja::mk_val<jinja::value_none>());
+                args.push_back(jinja::mk_val<jinja::value_int>(1));
+            }
+            const auto result = receiver->get_builtins().at(method)(args);
+            const auto & words = result->as_array();
+            if (t.assert_true(method + " word count", words.size() == expected.size())) {
+                for (size_t i = 0; i < words.size(); ++i) {
+                    const auto word = words[i]->as_string();
+                    t.assert_true(method + " word bytes", word.str() == expected[i]);
+                    t.assert_true(method + " word mark", word.all_parts_are_input() == expected_mark);
+                }
+            }
+        };
+        const bool second_mark = true;
+        check("split", false, second_mark, input_mark, {first, "b", "c"});
+        check("rsplit", false, second_mark, input_mark, {first, "b", "c"});
+        check("rsplit", true, second_mark, input_mark, {"  " + first + nbsp + "b", "c"});
+        check("rsplit", true, 0, 0, {"  " + first + nbsp + "b", "c"});
+    });
+
     test_template(t, "string.upper()",
         "{{ s.upper() }}",
         {{"s", "hello"}},
@@ -1832,6 +1865,77 @@ static void test_string_methods(testing & t) {
         "{{ s.split(',')|join('-') }}",
         {{"s", "a,b,c"}},
         "a-b-c"
+    );
+
+    test_template(t, "string.split() without sep drops repeated whitespace",
+        "{{ s.split()|join('|') }}",
+        {{"s", "  a  b\t c \n d  "}},
+        "a|b|c|d"
+    );
+
+    test_template(t, "string.split() without sep blank result",
+        "{{ s.split()|length }}",
+        {{"s", "   "}},
+        "0"
+    );
+
+    test_template(t, "string.split() without sep empty string",
+        "{{ s.split()|length }}",
+        {{"s", ""}},
+        "0"
+    );
+
+    test_template(t, "string.split() without sep maxsplit",
+        "{{ s.split(None, 1)|join('|') }}",
+        {{"s", "a  b  c"}},
+        "a|b  c"
+    );
+
+    test_template(t, "string.split() without sep maxsplit zero keeps remainder",
+        "{{ s.split(None, 0)|join('|') }}",
+        {{"s", "  a  b  "}},
+        "a  b  "
+    );
+
+    test_template(t, "string.split() without sep maxsplit keeps trailing ws",
+        "{{ s.split(None, 1)|join('|') }}",
+        {{"s", "  a  b  "}},
+        "a|b  "
+    );
+
+    test_template(t, "string.rsplit() without sep maxsplit",
+        "{{ s.rsplit(None, 1)|join('|') }}",
+        {{"s", "a  b  c"}},
+        "a  b|c"
+    );
+
+    test_template(t, "string.rsplit() without sep maxsplit zero keeps remainder",
+        "{{ s.rsplit(None, 0)|join('|') }}",
+        {{"s", "  a  b  "}},
+        "  a  b"
+    );
+
+    test_template(t, "string.rsplit() without sep maxsplit keeps leading ws",
+        "{{ s.rsplit(None, 1)|join('|') }}",
+        {{"s", "  a  b  "}},
+        "  a|b"
+    );
+
+    test_template(t, "string.rsplit() without sep",
+        "{{ s.rsplit()|join('|') }}",
+        {{"s", "  a  b  c  "}},
+        "a|b|c"
+    );
+
+    test_template(t, "string split and rsplit use Unicode whitespace",
+        "{{ s.split()|join('|') }};{{ s.rsplit(None, 1)|join('|') }}",
+        {{"s", "\u00a0x\x1c" "y\u3000z\u200bq\ufeff "}},
+        "x|y|z\u200bq\ufeff;\u00a0x\x1c" "y|z\u200bq\ufeff"
+    );
+
+    test_template(t, "explicit space separator keeps empty fields",
+        "{{ s.split(' ')|join('|') }};{{ s.rsplit(' ')|join('|') }}",
+        {{"s", " a  b "}}, "|a||b|;|a||b|"
     );
 
     test_template(t, "string.split() with maxsplit",

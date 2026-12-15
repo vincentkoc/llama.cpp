@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
@@ -55,6 +56,7 @@ struct string {
     string lowercase();
     string capitalize();
     string titlecase();
+    std::vector<string> split_whitespace(int64_t maxsplit, bool from_right) const;
     string strip(bool left, bool right, std::optional<const std::string_view> chars = std::nullopt);
 };
 

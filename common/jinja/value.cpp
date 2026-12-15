@@ -720,6 +720,22 @@ static bool string_endswith(const std::string & str, const std::string & suffix)
     throw not_implemented_exception("String join builtin not implemented");
 }
 
+static value split_whitespace(const func_args & args, bool from_right) {
+    int64_t maxsplit = -1;
+    if (args.count() == 3) {
+        const value limit = args.get_pos(2);
+        if (!is_val<value_int>(limit) && !is_val<value_bool>(limit)) {
+            throw raised_exception("maxsplit must be an integer");
+        }
+        maxsplit = limit->as_int();
+    }
+    auto result = mk_val<value_array>();
+    for (auto & word : cast_val<value_string>(args.get_pos(0))->val_str.split_whitespace(maxsplit, from_right)) {
+        result->push_back(mk_val<value_string>(std::move(word)));
+    }
+    return result;
+}
+
 const func_builtins & value_string_t::get_builtins() const {
     static const func_builtins builtins = {
         {"default", default_value},
@@ -806,9 +822,11 @@ const func_builtins & value_string_t::get_builtins() const {
             if (!is_val<value_string>(val_input)) {
                 throw raised_exception("split() first argument must be a string");
             }
+            if (args.count() == 1 || args.get_pos(1)->is_none()) {
+                return split_whitespace(args, false);
+            }
             std::string str = val_input->as_string().str();
-            // FIXME: Support non-specified delimiter (split on consecutive (no leading or trailing) whitespace)
-            std::string delim = (args.count() > 1) ? args.get_pos(1)->as_string().str() : " ";
+            std::string delim = args.get_pos(1)->as_string().str();
             if (delim.empty()) {
                 throw raised_exception("empty separator");
             }
@@ -833,9 +851,11 @@ const func_builtins & value_string_t::get_builtins() const {
             if (!is_val<value_string>(val_input)) {
                 throw raised_exception("rsplit() first argument must be a string");
             }
+            if (args.count() == 1 || args.get_pos(1)->is_none()) {
+                return split_whitespace(args, true);
+            }
             std::string str = val_input->as_string().str();
-            // FIXME: Support non-specified delimiter (split on consecutive (no leading or trailing) whitespace)
-            std::string delim = (args.count() > 1) ? args.get_pos(1)->as_string().str() : " ";
+            std::string delim = args.get_pos(1)->as_string().str();
             if (delim.empty()) {
                 throw raised_exception("empty separator");
             }

@@ -1,5 +1,6 @@
 #include "jinja/string.h"
 #include "jinja/value.h"
+#include "unicode.h"
 
 #include <algorithm>
 #include <functional>
@@ -160,6 +161,72 @@ string string::titlecase() {
         return res;
     });
 }
+// mirrors Python str.isspace() (CPython Py_UNICODE_ISSPACE)
+static bool is_unicode_whitespace(uint32_t cp) {
+    return (cp >= 0x0009 && cp <= 0x000D) ||
+           (cp >= 0x001C && cp <= 0x0020) ||
+           cp == 0x0085 ||
+           cp == 0x00A0 ||
+           cp == 0x1680 ||
+           (cp >= 0x2000 && cp <= 0x200A) ||
+           cp == 0x2028 ||
+           cp == 0x2029 ||
+           cp == 0x202F ||
+           cp == 0x205F ||
+           cp == 0x3000;
+}
+
+std::vector<string> string::split_whitespace(int64_t maxsplit, bool from_right) const {
+    const std::string text = str();
+    const auto mark = all_parts_are_input();
+    std::vector<string> result;
+    size_t pos = from_right ? text.size() : 0;
+    const size_t end = from_right ? 0 : text.size();
+
+    auto consume = [&](bool space) {
+        while (pos != end) {
+            size_t start = pos;
+            if (from_right) {
+                --start;
+                while (start > 0 && pos - start < 4 && (static_cast<unsigned char>(text[start]) & 0xC0) == 0x80) {
+                    --start;
+                }
+            }
+            const auto cp = common_parse_utf8_codepoint(text, start);
+            static constexpr uint32_t min_scalar[] = {0, 0, 0x80, 0x800, 0x10000};
+            const bool complete = cp.status == utf8_parse_result::SUCCESS && cp.codepoint >= min_scalar[cp.bytes_consumed]
+                && (!from_right || start + cp.bytes_consumed == pos);
+            if ((complete && is_unicode_whitespace(cp.codepoint)) != space) {
+                break;
+            }
+            const size_t width = complete ? cp.bytes_consumed : 1;
+            pos = from_right ? pos - width : pos + width;
+        }
+    };
+
+    while (pos != end) {
+        consume(true);
+        if (pos == end) {
+            break;
+        }
+        const size_t start = pos;
+        if (maxsplit == 0) {
+            pos = end;
+        } else {
+            consume(false);
+            if (maxsplit > 0) {
+                --maxsplit;
+            }
+        }
+        const size_t lo = std::min(start, pos);
+        result.emplace_back(text.substr(lo, std::max(start, pos) - lo), mark);
+    }
+    if (from_right) {
+        std::reverse(result.begin(), result.end());
+    }
+    return result;
+}
+
 string string::strip(bool left, bool right, std::optional<const std::string_view> chars) {
     static auto strip_part = [](const std::string & s, bool left, bool right, std::optional<const std::string_view> chars) -> std::string {
         size_t start = 0;
