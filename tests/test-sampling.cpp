@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -122,6 +123,25 @@ static void test_top_k(const std::vector<float> & probs, const std::vector<float
     DUMP(&tester.cur_p);
 
     tester.check();
+}
+
+static void test_top_k_extreme_logits() {
+    std::vector<llama_token_data> candidates;
+    for (llama_token id = 0; id < 256; ++id) {
+        candidates.push_back({ id, float(id) / 16.0f, 0.0f });
+    }
+    candidates.front().logit = std::numeric_limits<float>::max();
+    candidates.back().logit = -INFINITY;
+
+    llama_token_data_array cur = { candidates.data(), candidates.size(), -1, false };
+    llama_sampler * sampler = llama_sampler_init_top_k(129);
+    llama_sampler_apply(sampler, &cur);
+    GGML_ASSERT(cur.size == 129 && cur.sorted);
+    GGML_ASSERT(cur.data[0].id == 0);
+    for (size_t i = 1; i < cur.size; ++i) {
+        GGML_ASSERT(cur.data[i].id == 255 - (llama_token) i);
+    }
+    llama_sampler_free(sampler);
 }
 
 static void test_top_p(const std::vector<float> & probs, const std::vector<float> & probs_expected, float p) {
@@ -338,6 +358,7 @@ static void test_perf() {
 int main(void) {
     ggml_time_init();
 
+    test_top_k_extreme_logits();
     test_dist_singleton_rng();
 
     test_temp({0.1f, 0.2f, 0.3f, 0.4f}, {0.1f, 0.2f, 0.3f, 0.4f}, 1.0f);
