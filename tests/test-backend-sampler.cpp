@@ -1075,8 +1075,7 @@ struct sampler_comparison_stats {
 static sampler_comparison_stats compare_sampler_outputs(
         const char * name,
         const std::unordered_map<llama_token, float> & expected,
-        const backend_sampler_output & actual,
-        bool allow_extra_candidates = false) {
+        const backend_sampler_output & actual) {
     GGML_ASSERT(actual.logits.size() == actual.candidates.size());
 
     sampler_comparison_stats result;
@@ -1098,7 +1097,7 @@ static sampler_comparison_stats compare_sampler_outputs(
         if (it == expected.end()) {
             if (std::isinf(logit) && logit < 0.0f) {
                 ++result.n_masked;
-            } else if (!allow_extra_candidates) {
+            } else {
                 if (result.n_mismatch < 5) {
                     printf("%s token %d was not masked\n", name, token);
                 }
@@ -1530,11 +1529,21 @@ static void compare_masking_penalties_logits(
         float penalty_present,
         const std::string & prompt,
         penalties_position position,
-        bool allow_extra_candidates,
+        bool separate_cutoff,
         bool add_history = true) {
     const auto * vocab = llama_model_get_vocab(params.model.get());
-    const std::vector<float> raw_logits = decode_raw_logits(params, prompt);
+    const std::vector<float> model_logits = decode_raw_logits(params, prompt);
+    std::vector<float> raw_logits = model_logits;
     const int n_vocab = (int) raw_logits.size();
+    const llama_logit_bias bias[] = {{ 0, 24.0f }, { 1, 23.0f }, { 2, 20.0f }};
+    if (separate_cutoff) {
+        // Keep the top-p crossing away from ties during the per-token comparison.
+        GGML_ASSERT(n_vocab >= 3);
+        std::fill(raw_logits.begin(), raw_logits.end(), 0.0f);
+        for (const auto & item : bias) {
+            raw_logits[item.token] = item.bias;
+        }
+    }
     llama_sampler_ptr filter(init_filter());
     const std::vector<llama_token_data> filtered_data = apply_cpu_sampler(raw_logits, filter.get());
     GGML_ASSERT(!filtered_data.empty());
@@ -1557,6 +1566,10 @@ static void compare_masking_penalties_logits(
     GGML_ASSERT(masked_token != LLAMA_TOKEN_NULL);
 
     const auto add_samplers = [&](llama_sampler * chain) {
+        if (separate_cutoff) {
+            llama_sampler_chain_add(chain, llama_sampler_init_temp(INFINITY));
+            llama_sampler_chain_add(chain, llama_sampler_init_logit_bias(n_vocab, 3, bias));
+        }
         add_filter_and_penalties(chain, init_filter, n_vocab,
                 penalty_last_n, penalty_repeat, penalty_freq, penalty_present, position);
     };
@@ -1572,7 +1585,7 @@ static void compare_masking_penalties_logits(
     };
 
     const sampler_comparison_output output = run_sampler_comparison(
-            params, prompt, raw_logits, add_samplers, accept_history);
+            params, prompt, model_logits, add_samplers, accept_history);
 
     GGML_ASSERT(output.actual.logits.size() == (size_t) n_vocab);
 
@@ -1597,11 +1610,58 @@ static void compare_masking_penalties_logits(
         ? "penalties " + std::string(filter_name)
         : std::string(filter_name) + " penalties";
     const sampler_comparison_stats stats = compare_sampler_outputs(
-            name.c_str(), expected_logits, output.actual, allow_extra_candidates);
+            name.c_str(), expected_logits, output.actual);
     const float masked_logit = find_backend_logit(output.actual, masked_token);
     GGML_ASSERT(stats.n_masked > 0);
     GGML_ASSERT(std::isinf(masked_logit) && masked_logit < 0.0f);
     GGML_ASSERT(stats.n_mismatch == 0);
+}
+
+static void check_top_p_penalties_model_logits(const test_params & params) {
+    const auto top_p = [](llama_sampler * chain) {
+        llama_sampler_chain_add(chain, llama_sampler_init_top_p(0.9f, 0));
+    };
+    auto filter = make_sampler_chain(top_p, [](llama_sampler *) {});
+    const auto selected = run_backend_sampler(params, "Hello", filter.get());
+    const int32_t n_vocab = llama_vocab_n_tokens(llama_model_get_vocab(params.model.get()));
+    GGML_ASSERT(selected.logits.size() == (size_t) n_vocab);
+    std::vector<llama_token_data> kept;
+    std::vector<bool> seen(n_vocab);
+    llama_token masked = LLAMA_TOKEN_NULL;
+    for (size_t i = 0; i < selected.logits.size(); ++i) {
+        const llama_token token = selected.candidates[i];
+        GGML_ASSERT(token >= 0 && token < n_vocab && !seen[token]);
+        seen[token] = true;
+        if (selected.logits[i] == -INFINITY) {
+            masked = token;
+        } else {
+            GGML_ASSERT(std::isfinite(selected.logits[i]));
+            kept.push_back({token, selected.logits[i], 0.0f});
+        }
+    }
+    GGML_ASSERT(!kept.empty() && masked != LLAMA_TOKEN_NULL);
+    const auto penalized = kept.front();
+    const auto history = [&](llama_sampler * sampler) {
+        llama_sampler_accept(sampler, penalized.id);
+        llama_sampler_accept(sampler, masked);
+    };
+    const auto penalties = [&]() { return llama_sampler_init_penalties(n_vocab, 64, 1.1f, 0.5f, 0.25f); };
+    llama_sampler_ptr host(penalties());
+    history(host.get());
+    llama_token_data_array row{kept.data(), kept.size(), -1, false};
+    llama_sampler_apply(host.get(), &row);
+    GGML_ASSERT(row.size == kept.size() && kept.front().logit != penalized.logit);
+    auto composed = make_sampler_chain([&](llama_sampler * chain) {
+        top_p(chain);
+        llama_sampler_chain_add(chain, penalties());
+    }, history);
+    const auto output = run_backend_sampler(params, "Hello", composed.get());
+    GGML_ASSERT(output.logits.size() == selected.logits.size());
+    for (llama_token token : output.candidates) {
+        GGML_ASSERT(token >= 0 && token < n_vocab);
+    }
+    const auto stats = compare_sampler_outputs("top-p model logits followed by penalties", map_logits(kept), output);
+    GGML_ASSERT(stats.n_mismatch == 0 && stats.n_masked == (int) (output.logits.size() - kept.size()));
 }
 
 static void test_penalties(const test_params & params) {
@@ -1640,6 +1700,8 @@ static void test_penalties(const test_params & params) {
     printf("Testing backend penalties followed by top-k\n");
     compare_top_k_penalties_logits(params, 8, 64, 1.1f, 0.5f, 0.25f, "Hello",
             penalties_position::before_filter);
+
+    check_top_p_penalties_model_logits(params);
 
     printf("Testing backend top-p followed by penalties\n");
     compare_masking_penalties_logits(params, "top-p", []() {
