@@ -117,6 +117,24 @@ value object_literal::execute_impl(context & ctx) const {
     return obj;
 }
 
+static int64_t integer_arithmetic(char op, int64_t a, int64_t b) {
+    if (op == '+') {
+        if (b > 0 && a > INT64_MAX - b) { return INT64_MAX; }
+        if (b < 0 && a < INT64_MIN - b) { return INT64_MIN; }
+        return a + b;
+    }
+    if (op == '-') {
+        if (b < 0 && a > INT64_MAX + b) { return INT64_MAX; }
+        if (b > 0 && a < INT64_MIN + b) { return INT64_MIN; }
+        return a - b;
+    }
+    if (a > 0 && b > 0 && a > INT64_MAX / b) { return INT64_MAX; }
+    if (a < 0 && b < 0 && a < INT64_MAX / b) { return INT64_MAX; }
+    if (a > 0 && b < 0 && b < INT64_MIN / a) { return INT64_MIN; }
+    if (a < 0 && b > 0 && a < INT64_MIN / b) { return INT64_MIN; }
+    return a * b;
+}
+
 value binary_expression::execute_impl(context & ctx) const {
     value left_val = left->execute(ctx);
 
@@ -196,14 +214,18 @@ value binary_expression::execute_impl(context & ctx) const {
         double a = left_val->as_float();
         double b = right_val->as_float();
         if (op.value == "+" || op.value == "-" || op.value == "*") {
+            if (is_val<value_int>(left_val) && is_val<value_int>(right_val)) {
+                return mk_val<value_int>(integer_arithmetic(op.value[0], left_val->as_int(), right_val->as_int()));
+            }
+            if (is_val<value_int>(left_val)) {
+                a = static_cast<double>(left_val->as_int());
+            }
+            if (is_val<value_int>(right_val)) {
+                b = static_cast<double>(right_val->as_int());
+            }
             double res = (op.value == "+") ? a + b : (op.value == "-") ? a - b : a * b;
             JJ_DEBUG("Arithmetic operation: %f %s %f = %f", a, op.value.c_str(), b, res);
-            bool is_float = is_val<value_float>(left_val) || is_val<value_float>(right_val);
-            if (is_float) {
-                return mk_val<value_float>(res);
-            } else {
-                return mk_val<value_int>(static_cast<int64_t>(res));
-            }
+            return mk_val<value_float>(res);
         } else if (op.value == "/") {
             JJ_DEBUG("Division operation: %f / %f", a, b);
             return mk_val<value_float>(a / b);

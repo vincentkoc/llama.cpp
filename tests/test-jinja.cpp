@@ -417,6 +417,17 @@ static void test_loops(testing & t) {
 }
 
 static void test_expressions(testing & t) {
+    test_template(t, "mixed arithmetic rounds the integer operand on either side",
+        "{{ n - f }},{{ f - n }}", {{"n", INT64_C(9007199254740993)}, {"f", 9007199254740992.0}}, "0.0,0.0");
+    test_template(t, "exact large integer arithmetic", "{{ n + 1 }},{{ n - 1 }},{{ n * -2 }}",
+        {{"n", INT64_C(9007199254740993)}}, "9007199254740994,9007199254740992,-18014398509481986");
+    if (!g_python_mode) {
+        test_template(t, "fixed-width integer arithmetic overflow",
+            "{{ hi + 1 }},{{ lo - 1 }},{{ hi * -2 }},{{ lo * -1 }}",
+            {{"hi", INT64_MAX}, {"lo", INT64_MIN}},
+            "9223372036854775807,-9223372036854775808,-9223372036854775808,9223372036854775807");
+    }
+
     test_template(t, "modulo",
         "{{ 7 % 3 }},{{ a % 3 }},{{ 7 % b }},{{ a % b }},{{ 9007199254740993 % 2 }}",
         {{"a", -7}, {"b", -3}},
