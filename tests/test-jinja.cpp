@@ -952,6 +952,31 @@ static void test_filters(testing & t) {
         "321"
     );
 
+    {
+        json items = json::array();
+        json ranks = json::object();
+        for (int i = 0; i < 32; ++i) {
+            const std::string name = "item" + std::to_string(i);
+            items.push_back({{"name", name}, {"rank", i % 3}});
+            ranks[name] = i % 3;
+        }
+        for (bool reverse : {false, true}) {
+            std::string expected;
+            for (int group = 0; group < 3; ++group) {
+                for (int i = reverse ? 2 - group : group; i < 32; i += 3) {
+                    expected += "item" + std::to_string(i) + " ";
+                }
+            }
+            const std::string order = reverse ? " descending" : " ascending";
+            test_template(t, "sort retains equal-key order" + order,
+                "{% for row in items|sort(attribute='rank', reverse=rev) %}{{ row.name }} {% endfor %}",
+                {{"items", items}, {"rev", reverse}}, expected);
+            test_template(t, "dictsort retains equal-value order" + order,
+                "{% for name, rank in ranks|dictsort(by='value', reverse=rev) %}{{ name }} {% endfor %}",
+                {{"ranks", ranks}, {"rev", reverse}}, expected);
+        }
+    }
+
     test_template(t, "sort with attribute",
         "{{ items|sort(attribute='name')|join(attribute='age') }}",
         {{"items", json::array({
