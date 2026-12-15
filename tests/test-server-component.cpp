@@ -6,8 +6,10 @@
 #include "../tools/server/server-schema.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <future>
 #include <regex>
 #include <string>
 #include <thread>
@@ -381,6 +383,71 @@ static void test_server_pipe(testing & t) {
 // server_response
 //
 
+static void test_server_queue_cancel_offer(testing & t) {
+    for (bool during_offer : {false, true}) {
+        server_queue queue;
+        std::promise<void> replacement_offered;
+        auto ready = replacement_offered.get_future();
+        std::vector<std::pair<int, int>> dispatched;
+
+        auto completion = [](int slot) {
+            server_task task(SERVER_TASK_TYPE_COMPLETION);
+            task.id = 10;
+            task.id_slot = slot;
+            return task;
+        };
+        auto cancel_and_replace = [&]() {
+            server_task cancel(SERVER_TASK_TYPE_CANCEL);
+            cancel.id = 12;
+            cancel.id_target = 10;
+            queue.post(std::move(cancel));
+            queue.post(completion(2));
+        };
+        queue.on_new_task([&](server_task && task, bool yielding) {
+            if (!yielding) {
+                dispatched.emplace_back(task.id, task.id_slot);
+                return true;
+            }
+            if (task.type == SERVER_TASK_TYPE_METRICS) {
+                if (!during_offer) {
+                    cancel_and_replace();
+                }
+                return true;
+            }
+            if (task.type == SERVER_TASK_TYPE_COMPLETION) {
+                if (task.id_slot == 0 && during_offer) {
+                    cancel_and_replace();
+                } else if (task.id_slot == 2) {
+                    replacement_offered.set_value();
+                }
+            }
+            return false;
+        });
+        bool submitted = false;
+        queue.on_update_slots([&]() {
+            if (submitted) {
+                queue.terminate();
+                return;
+            }
+            submitted = true;
+            queue.yield_to_queue([&]() {
+                std::vector<server_task> tasks;
+                tasks.push_back(completion(0));
+                tasks.push_back(completion(1));
+                tasks.emplace_back(SERVER_TASK_TYPE_METRICS);
+                tasks.back().id = 11;
+                queue.post(std::move(tasks));
+                if (ready.wait_for(std::chrono::seconds(5)) != std::future_status::ready) {
+                    queue.terminate();
+                }
+            });
+        });
+        queue.start_loop();
+        const std::vector<std::pair<int, int>> expected = {{12, -1}, {10, 2}};
+        t.assert_true("cancel drops earlier offers and keeps the replacement", dispatched == expected);
+    }
+}
+
 static void test_server_response_remove_batch(testing & t) {
     server_response results;
     results.add_waiting_task_ids({1, 2, 3});
@@ -733,6 +800,7 @@ int main(int argc, char ** argv) {
     t.test("json_helpers",  test_json_helpers);
     t.test("lora_helpers",  test_lora_helpers);
     t.test("server_pipe",   test_server_pipe);
+    t.test("server_queue_cancel_offer", test_server_queue_cancel_offer);
     t.test("server_response_remove_batch", test_server_response_remove_batch);
     t.test("server_response_terminate", test_server_response_terminate);
     t.test("decision_escape", test_decision_escape);

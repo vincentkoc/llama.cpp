@@ -6,6 +6,7 @@
 #include <deque>
 #include <exception>
 #include <mutex>
+#include <optional>
 #include <thread>
 #include <vector>
 #include <unordered_set>
@@ -35,6 +36,7 @@ private:
         std::thread             thread;
         std::condition_variable cv;        // the worker sleeps on this until a yield starts
         std::exception_ptr      exception; // exception thrown while processing tasks, if any
+        std::optional<int>      offered_id; // clear on cancellation before the yielding callback returns
         bool stop     = false;
         bool busy     = false; // set by yield_to_queue(), cleared by the worker once it is done processing tasks
         bool yielding = false; // work() is still running on the start_loop() thread

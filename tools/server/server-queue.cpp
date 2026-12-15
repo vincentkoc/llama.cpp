@@ -147,15 +147,21 @@ bool server_queue::process_new_tasks(bool is_yielding) {
         }
         server_task task = std::move(queue_tasks.front());
         queue_tasks.pop_front();
+        if (is_yielding) {
+            worker.offered_id = task.id;
+        }
         lock.unlock();
 
         QUE_DBG("processing task, id = %d\n", task.id);
-        if (!callback_new_task(std::move(task), is_yielding)) {
-            // set it aside, do not put it back in the queue, else we offer it again in a loop
-            GGML_ASSERT(is_yielding && "a task can only be declined while yielding");
-            QUE_DBG("task declined, id = %d\n", task.id);
+        const bool handled = callback_new_task(std::move(task), is_yielding);
+        GGML_ASSERT(handled || is_yielding);
+        if (is_yielding) {
             lock.lock();
-            queue_tasks_unhandled.push_back(std::move(task));
+            if (!handled && worker.offered_id.has_value()) {
+                QUE_DBG("task declined, id = %d\n", task.id);
+                queue_tasks_unhandled.push_back(std::move(task));
+            }
+            worker.offered_id.reset();
         }
     }
 }
@@ -181,6 +187,7 @@ void server_queue::worker_loop() {
                 terminated = process_new_tasks(true);
             } catch (...) {
                 std::unique_lock<std::mutex> lock(mutex_tasks);
+                worker.offered_id.reset();
                 worker.exception = std::current_exception();
                 break;
             }
@@ -367,6 +374,9 @@ void server_queue::start_loop(int64_t idle_sleep_ms) {
 
 void server_queue::cleanup_pending_task(int id_target) {
     // no need lock because this is called exclusively by post()
+    if (worker.offered_id == id_target) {
+        worker.offered_id.reset();
+    }
     auto rm_func = [id_target](const server_task & task) {
         return task.id == id_target;
     };
