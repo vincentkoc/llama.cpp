@@ -1728,7 +1728,10 @@ bool gguf_write_to_file(const struct gguf_context * ctx, const char * fname, boo
         GGML_LOG_ERROR("%s: failed to write GGUF data into '%s'\n", __func__, fname);
     }
 
-    fclose(file);
+    if (fclose(file) != 0) {
+        GGML_LOG_ERROR("%s: failed to close '%s': %s\n", __func__, fname, strerror(errno));
+        return false;
+    }
     return success;
 }
 

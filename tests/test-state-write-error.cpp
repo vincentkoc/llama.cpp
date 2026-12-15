@@ -1,4 +1,5 @@
 #include "ggml-backend.h"
+#include "gguf.h"
 #include "llama-cpp.h"
 
 #include <csignal>
@@ -27,6 +28,10 @@ int main(int argc, char ** argv) {
     std::string path = (std::filesystem::temp_directory_path() / "llama-state-XXXXXX").string();
     int fd = mkstemp(path.data());
     GGML_ASSERT(fd >= 0 && close(fd) == 0);
+    gguf_context * writer = gguf_init_empty();
+    GGML_ASSERT(gguf_write_to_file(writer, path.c_str(), false));
+    GGML_ASSERT(std::filesystem::file_size(path) == gguf_get_meta_size(writer));
+
     GGML_ASSERT(llama_state_save_file(ctx.get(), path.c_str(), nullptr, 0));
     GGML_ASSERT(llama_state_seq_save_file(ctx.get(), path.c_str(), 0, nullptr, 0) > 0);
 
@@ -37,6 +42,9 @@ int main(int argc, char ** argv) {
     auto handler = std::signal(SIGXFSZ, SIG_IGN);
     GGML_ASSERT(handler != SIG_ERR && setrlimit(RLIMIT_FSIZE, &limited) == 0);
 
+    const bool written = gguf_write_to_file(writer, path.c_str(), false);
+    const auto gguf_size = std::filesystem::file_size(path);
+    gguf_free(writer);
     const bool full = llama_state_save_file(ctx.get(), path.c_str(), nullptr, 0);
     const size_t seq = llama_state_seq_save_file(ctx.get(), path.c_str(), 0, nullptr, 0);
 
@@ -44,6 +52,7 @@ int main(int argc, char ** argv) {
     const auto size = std::filesystem::file_size(path);
     GGML_ASSERT(std::remove(path.c_str()) == 0);
     std::fprintf(stderr, "full %d, sequence %zu, file size %llu\n", int(full), seq, (unsigned long long) size);
+    GGML_ASSERT(!written && gguf_size == 0);
     GGML_ASSERT(!full && seq == 0 && size == 0);
     ctx.reset();
     model.reset();
