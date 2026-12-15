@@ -174,7 +174,6 @@ int main(int argc, char ** argv) {
         gguf_add_tensor(gguf_ctx.get(), t_logits);
     }
     LOG_INF("%s: writing results to %s...\n", __func__, params.out_file.c_str());
-    gguf_write_to_file(gguf_ctx.get(), params.out_file.c_str(), /*only_meta =*/ false);
-    return 0;
+    return gguf_write_to_file(gguf_ctx.get(), params.out_file.c_str(), /*only_meta =*/ false) ? 0 : 1;
 }
 

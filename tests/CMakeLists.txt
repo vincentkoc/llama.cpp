@@ -336,6 +336,15 @@ set_tests_properties(test-download-model PROPERTIES FIXTURES_SETUP test-download
 llama_test(test-llama-context  NAME test-llama-context-model  LABEL "model behavior backend"  ARGS -m "${MODEL_DEST}")
 set_tests_properties(test-llama-context-model PROPERTIES FIXTURES_REQUIRED test-download-model)
 
+if (LLAMA_BUILD_TOOLS AND NOT EMSCRIPTEN AND NOT CMAKE_CROSSCOMPILING)
+    llama_test_cmd(python3
+        NAME test-results-write
+        LABEL "python model behavior"
+        ARGS "${CMAKE_CURRENT_SOURCE_DIR}/test_results_write.py" $<TARGET_FILE:llama-results> "${MODEL_DEST}"
+    )
+    set_tests_properties(test-results-write PROPERTIES FIXTURES_REQUIRED test-download-model)
+endif()
+
 llama_build(test-output-rows.cpp LINK llama)
 foreach(output IN ITEMS logits embeddings)
     llama_test(test-output-rows NAME test-output-rows-${output} LABEL "model behavior" ARGS "${MODEL_DEST}" ${output})
