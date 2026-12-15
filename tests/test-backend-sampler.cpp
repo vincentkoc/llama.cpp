@@ -1131,6 +1131,37 @@ static sampler_comparison_stats compare_sampler_outputs(
     return result;
 }
 
+static void test_top_p_floor(const test_params & params) {
+    const std::string prompt = "Hello";
+    const auto logits = decode_raw_logits(params, prompt);
+    GGML_ASSERT(logits.size() >= 5);
+    for (const float p : { 0.05f, 0.9f }) {
+        for (const size_t minimum : { 0, 1, 2, 4, 5, 6 }) {
+            const auto setup = [&](llama_sampler * chain) {
+                const llama_logit_bias bias[] = {{ 4, 8.0f }, { 1, 7.0f }, { 3, 6.0f }, { 0, 5.0f }, { 2, 4.0f }};
+                llama_sampler_chain_add(chain, llama_sampler_init_temp(INFINITY));
+                llama_sampler_chain_add(chain, llama_sampler_init_logit_bias((int32_t) logits.size(), 5, bias));
+                llama_sampler_chain_add(chain, llama_sampler_init_top_k(5));
+                llama_sampler_chain_add(chain, llama_sampler_init_top_p(p, minimum));
+            };
+            const auto result = run_sampler_comparison(params, prompt, logits, setup, [](llama_sampler *) {});
+            const size_t crossing = p == 0.05f ? 1 : 3;
+            const size_t kept = std::min<size_t>(5, std::max(crossing, minimum));
+            GGML_ASSERT(result.expected.size() == kept && result.actual.logits.size() == 5);
+            const llama_token ids[] = { 4, 1, 3, 0, 2 };
+            for (size_t i = 0; i < 5; ++i) {
+                GGML_ASSERT(result.actual.candidates[i] == ids[i]);
+                if (i < kept) {
+                    GGML_ASSERT(result.expected[i].id == ids[i] && result.expected[i].logit == 8.0f - i);
+                    GGML_ASSERT(result.actual.logits[i] == result.expected[i].logit);
+                } else {
+                    GGML_ASSERT(result.actual.logits[i] == -INFINITY);
+                }
+            }
+        }
+    }
+}
+
 static void test_min_p_threshold(const test_params & params) {
     const std::string prompt = "Hello";
     const auto logits = decode_raw_logits(params, prompt);
@@ -2360,6 +2391,7 @@ static const backend_test_case BACKEND_TESTS[] = {
     { "test_temp",                   test_temp,                   true },
     { "test_temp_ext",               test_temp_ext,               true },
     { "test_top_k",                  test_top_k,                  true },
+    { "test_top_p_floor",            test_top_p_floor,            true },
     { "test_top_p",                  test_top_p,                  true },
     { "test_min_p",                  test_min_p,                  true },
     { "test_min_p_threshold",        test_min_p_threshold,        true },
@@ -2471,6 +2503,7 @@ static std::vector<const backend_test_case *> collect_tests_to_run(const std::st
                 test.name == "test_set_sampler"                 ||
                 test.name == "test_mixed"                       ||
                 test.name == "test_top_p"                       ||
+                test.name == "test_top_p_floor"                 ||
                 test.name == "test_multi_output_sampling_chain" ||
                 test.name == "test_multi_output_cpu_suffix") {
                 fprintf(stderr, "Skipping test '%s' on HIP backend (no backend TOP_K support)\n", test.name.c_str());

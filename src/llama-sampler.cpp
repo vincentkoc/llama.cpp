@@ -1701,6 +1701,12 @@ static void llama_sampler_top_p_backend_apply(
     mask_reshaped = ggml_set_rows(ctx, mask_reshaped, ones, ggml_cast(ctx, idxf, GGML_TYPE_I32));
     mask = ggml_reshape_1d(ctx, mask_reshaped, mask->ne[0]);
 
+    if (sctx->min_keep > 1) {
+        const int64_t n = (int64_t) std::min(sctx->min_keep, (size_t) mask->ne[0]);
+        struct ggml_tensor * prefix = ggml_view_1d(ctx, mask, n, 0);
+        mask = ggml_set_1d_inplace(ctx, mask, ggml_fill(ctx, prefix, 1.0f), 0);
+    }
+
     // Apply -INFINITY bias for masked-out tokens
     // log(1) = 0 (keep), log(0) = -INF (discard)
     struct ggml_tensor * top_p_bias = ggml_log(ctx, mask);
