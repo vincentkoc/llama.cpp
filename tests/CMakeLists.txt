@@ -345,7 +345,14 @@ if (UNIX AND NOT EMSCRIPTEN)
             LABEL "python model behavior"
             ARGS "${CMAKE_CURRENT_SOURCE_DIR}/test_completion_state.py" $<TARGET_FILE:llama-completion> "${MODEL_DEST}"
         )
-        set_tests_properties(test-completion-state PROPERTIES FIXTURES_REQUIRED test-download-model)
+        add_executable(test-completion-return test-completion-return.cpp)
+        target_link_libraries(test-completion-return PRIVATE llama-completion-impl)
+        llama_test_cmd(python3
+            NAME test-completion-output
+            LABEL "python model behavior"
+            ARGS "${CMAKE_CURRENT_SOURCE_DIR}/test_completion_output.py" $<TARGET_FILE:test-completion-return> "${MODEL_DEST}"
+        )
+        set_tests_properties(test-completion-state test-completion-output PROPERTIES FIXTURES_REQUIRED test-download-model)
     endif()
 endif()
 

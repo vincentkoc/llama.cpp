@@ -332,6 +332,11 @@ public:
         cv_new.notify_one();
     }
 
+    void drain() {
+        std::unique_lock<std::mutex> lock(mtx);
+        cv_full.wait(lock, [this]() { return is_empty(); });
+    }
+
     void resume() {
         std::lock_guard<std::mutex> lock(mtx);
 
@@ -538,6 +543,10 @@ void common_log_set_prefix(struct common_log * log, bool prefix) {
 
 void common_log_set_timestamps(struct common_log * log, bool timestamps) {
     log->set_timestamps(timestamps);
+}
+
+void common_log_drain(struct common_log * log) {
+    log->drain();
 }
 
 void common_log_flush(struct common_log * log) {

@@ -84,6 +84,10 @@ static void sigint_handler(int signo) {
 int llama_completion(int argc, char ** argv);
 
 int llama_completion(int argc, char ** argv) {
+    struct drain_output {
+        ~drain_output() { common_log_drain(common_log_main()); }
+    } drain;
+
     std::setlocale(LC_NUMERIC, "C");
 
     common_params params;

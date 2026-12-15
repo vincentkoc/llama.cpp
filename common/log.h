@@ -97,6 +97,7 @@ void common_log_set_colors    (struct common_log * log, log_colors colors); // n
 bool common_log_get_colors    (struct common_log * log);                    // whether colors are enabled
 void common_log_set_prefix    (struct common_log * log, bool prefix);       // whether to output prefix to each log
 void common_log_set_timestamps(struct common_log * log, bool timestamps);   // whether to output timestamps in the prefix
+void common_log_drain         (struct common_log * log);                    // wait for the output queue to empty
 void common_log_flush         (struct common_log * log);                    // flush all pending log messages
 
 // helper macros for logging
