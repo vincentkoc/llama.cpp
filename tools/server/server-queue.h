@@ -173,7 +173,7 @@ public:
     // when the request is finished, we can remove task associated with it
     void remove_waiting_task_id(int id_task);
 
-    // remove multiple tasks from waiting list
+    // remove multiple tasks and discard their pending results
     void remove_waiting_task_ids(const std::unordered_set<int> & id_tasks);
 
     // This function blocks the thread until there is a response for one of the id_tasks

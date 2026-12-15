@@ -2,6 +2,7 @@
 
 #include "../tools/server/server-common.h"
 #include "../tools/server/server-decision.h"
+#include "../tools/server/server-queue.h"
 #include "../tools/server/server-schema.h"
 
 #include <algorithm>
@@ -377,6 +378,29 @@ static void test_server_pipe(testing & t) {
 }
 
 //
+// server_response
+//
+
+static void test_server_response_remove_batch(testing & t) {
+    server_response results;
+    results.add_waiting_task_ids({1, 2, 3});
+    size_t index = 0;
+    for (int id : {1, 3, 2, 1, 3}) {
+        auto res = std::make_unique<server_task_result_metrics>();
+        res->id = id;
+        res->index = index++;
+        results.send(std::move(res));
+    }
+
+    results.remove_waiting_task_ids({1, 2});
+    results.add_waiting_task_ids({1, 2});
+    t.assert_true("removed tasks start with an empty queue", !results.recv_with_timeout({1, 2}, 0));
+    auto first  = results.recv_with_timeout({3}, 0);
+    auto second = results.recv_with_timeout({3}, 0);
+    t.assert_true("unrelated replies keep their order", first && first->index == 1 && second && second->index == 4);
+}
+
+//
 // server_decision_escape_special_tokens
 //
 
@@ -683,6 +707,7 @@ int main(int argc, char ** argv) {
     t.test("json_helpers",  test_json_helpers);
     t.test("lora_helpers",  test_lora_helpers);
     t.test("server_pipe",   test_server_pipe);
+    t.test("server_response_remove_batch", test_server_response_remove_batch);
     t.test("decision_escape", test_decision_escape);
     t.test("rerank_template", test_rerank_template);
     t.test("decision_class_scores", test_decision_class_scores);

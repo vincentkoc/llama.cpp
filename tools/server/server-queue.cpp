@@ -422,6 +422,11 @@ void server_response::remove_waiting_task_ids(const std::unordered_set<int> & id
         RES_DBG("remove task %d from waiting list. current waiting = %d (before remove)\n", id_task, (int) waiting_task_ids.size());
         waiting_task_ids.erase(id_task);
     }
+    queue_results.erase(
+        std::remove_if(queue_results.begin(), queue_results.end(), [&id_tasks](const server_task_result_ptr & res) {
+            return id_tasks.count(res->id) != 0;
+        }),
+        queue_results.end());
 }
 
 server_task_result_ptr server_response::recv(const std::unordered_set<int> & id_tasks) {
@@ -611,7 +616,6 @@ void server_response_reader::stop() {
             SRV_WRN("cancel task, id_task = %d\n", id_task);
             server_task task(SERVER_TASK_TYPE_CANCEL);
             task.id_target = id_task;
-            queue_results.remove_waiting_task_id(id_task);
             cancel_tasks.push_back(std::move(task));
         }
         // push to beginning of the queue, so it has highest priority
