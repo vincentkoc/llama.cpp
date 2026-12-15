@@ -339,6 +339,14 @@ set_tests_properties(test-llama-context-model PROPERTIES FIXTURES_REQUIRED test-
 if (UNIX AND NOT EMSCRIPTEN)
     llama_build_and_test(test-state-write-error.cpp  LABEL "model behavior"  ARGS "${MODEL_DEST}")
     set_tests_properties(test-state-write-error PROPERTIES FIXTURES_REQUIRED test-download-model)
+    if (LLAMA_BUILD_TOOLS AND NOT CMAKE_CROSSCOMPILING)
+        llama_test_cmd(python3
+            NAME test-completion-state
+            LABEL "python model behavior"
+            ARGS "${CMAKE_CURRENT_SOURCE_DIR}/test_completion_state.py" $<TARGET_FILE:llama-completion> "${MODEL_DEST}"
+        )
+        set_tests_properties(test-completion-state PROPERTIES FIXTURES_REQUIRED test-download-model)
+    endif()
 endif()
 
 llama_build_and_test(test-thread-safety.cpp  LABEL "main backend"  ARGS -m "${MODEL_DEST}" -ngl 99 -p "The meaning of life is" -n 128 -c 256 -ub 32 -np 4 -t 2)
