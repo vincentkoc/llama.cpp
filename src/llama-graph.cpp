@@ -1858,16 +1858,13 @@ llm_graph_qkv llm_graph_context::build_qkv(
         // fused QKV path
         ggml_tensor * qkv = build_lora_mm(layer.wqkv, cur, layer.wqkv_s);
         cb(qkv, "wqkv", il);
+        const bool separate_bias = !layer.wqkv_b && (layer.wq_b || layer.wk_b || layer.wv_b);
+        const bool clamp = reshape && hparams.f_clamp_kqv > 0.0f;
         if (layer.wqkv_b) {
             qkv = ggml_add(ctx0, qkv, layer.wqkv_b);
             cb(qkv, "wqkv_b", il);
-        } else if (layer.wq_b && layer.wk_b && layer.wv_b) {
-            // Fused weights may coexist with separate Q/K/V biases in legacy or custom GGUFs.
-            ggml_tensor * qkv_b = ggml_concat(ctx0, ggml_concat(ctx0, layer.wq_b, layer.wk_b, 0), layer.wv_b, 0);
-            qkv = ggml_add(ctx0, qkv, qkv_b);
-            cb(qkv, "wqkv_b", il);
         }
-        if (reshape && hparams.f_clamp_kqv > 0.0f) {
+        if (clamp && !separate_bias) {
             qkv = ggml_clamp(ctx0, qkv, -hparams.f_clamp_kqv, hparams.f_clamp_kqv);
             cb(qkv, "wqkv_clamped", il);
         }
@@ -1891,6 +1888,27 @@ llm_graph_qkv llm_graph_context::build_qkv(
             Qcur = ggml_cont(ctx0, Qcur);
             Kcur = ggml_cont(ctx0, Kcur);
             Vcur = ggml_cont(ctx0, Vcur);
+        }
+        if (separate_bias) {
+            auto finish = [&](ggml_tensor * x, ggml_tensor * bias, const char * name) {
+                if (bias) {
+                    if (bias->type != x->type) {
+                        bias = ggml_cast(ctx0, bias, x->type);
+                    }
+                    if (reshape) {
+                        bias = ggml_reshape_2d(ctx0, bias, x->ne[0], x->ne[1]);
+                    }
+                    x = ggml_add(ctx0, x, bias);
+                    cb(x, name, il);
+                }
+                if (clamp) {
+                    x = ggml_clamp(ctx0, x, -hparams.f_clamp_kqv, hparams.f_clamp_kqv);
+                }
+                return x;
+            };
+            Qcur = finish(Qcur, layer.wq_b, "Qcur");
+            Kcur = finish(Kcur, layer.wk_b, "Kcur");
+            Vcur = finish(Vcur, layer.wv_b, "Vcur");
         }
     } else {
         // separate Q/K/V path

@@ -761,7 +761,8 @@ static bool silent_model_load_progress(float /*progress*/, void * /*user_data*/)
 
 static std::string get_tmp_gguf_path() {
     static size_t id = 0;
-    return (std::filesystem::temp_directory_path() / ("test-llama-archs-" + std::to_string(++id) + ".gguf")).string();
+    static const unsigned int process_id = std::random_device{}();
+    return (std::filesystem::temp_directory_path() / ("test-llama-archs-" + std::to_string(process_id) + "-" + std::to_string(++id) + ".gguf")).string();
 }
 
 static llama_model_ptr get_model(
@@ -843,6 +844,79 @@ static std::vector<float> get_logits(
         }
     }
     return ret;
+}
+
+static bool test_fused_qkv_bias(llm_arch arch, const std::vector<ggml_backend_dev_t> & devs, llama_split_mode split_mode) {
+    constexpr uint32_t width = 256;
+    constexpr uint32_t kv = width / 2;
+    constexpr uint32_t vocab = 64;
+    enum class layout { packed, value_only, no_bias };
+    auto run = [&](layout bias_layout) {
+        gguf_context_ptr meta(gguf_init_empty());
+        kv_writer ms(arch, meta.get());
+        ms.add_kv(LLM_KV_GENERAL_ARCHITECTURE, llama_arch_name(arch));
+        ms.add_kv(LLM_KV_TOKENIZER_MODEL, "none");
+        ms.add_kv(LLM_KV_VOCAB_SIZE, vocab);
+        ms.add_kv(LLM_KV_CONTEXT_LENGTH, uint32_t(64));
+        ms.add_kv(LLM_KV_BLOCK_COUNT, uint32_t(1));
+        ms.add_kv(LLM_KV_EMBEDDING_LENGTH, width);
+        ms.add_kv(LLM_KV_FEED_FORWARD_LENGTH, width);
+        ms.add_kv(LLM_KV_ATTENTION_HEAD_COUNT, uint32_t(4));
+        ms.add_kv(LLM_KV_ATTENTION_HEAD_COUNT_KV, uint32_t(2));
+        if (arch == LLM_ARCH_OLMO) {
+            ms.add_kv(LLM_KV_ATTENTION_LAYERNORM_EPS, 1e-5f);
+            ms.add_kv(LLM_KV_ATTENTION_CLAMP_KQV, 0.75f);
+        } else {
+            ms.add_kv(LLM_KV_ATTENTION_LAYERNORM_RMS_EPS, 1e-5f);
+        }
+
+        ggml_context_ptr ctx(ggml_init({4 * 1024 * 1024, nullptr, false}));
+        std::mt19937 gen(42);
+        std::uniform_real_distribution<float> dist(-0.5f, 0.5f);
+        auto add = [&](const char * name, int ne0, int ne1 = 1) {
+            auto * t = ggml_new_tensor_2d(ctx.get(), GGML_TYPE_F32, ne0, ne1);
+            ggml_set_name(t, name);
+            float * data = ggml_get_data_f32(t);
+            std::generate_n(data, ne0 * ne1, [&]() { return dist(gen); });
+            gguf_add_tensor(meta.get(), t);
+            return data;
+        };
+        add("token_embd.weight", width, vocab);
+        if (arch != LLM_ARCH_OLMO) {
+            add("output_norm.weight", width);
+            add("blk.0.attn_norm.weight", width);
+            add("blk.0.ffn_norm.weight", width);
+        }
+        add("blk.0.attn_qkv.weight", width, width + 2 * kv);
+        add("blk.0.attn_output.weight", width, width);
+        add("blk.0.ffn_gate.weight", width, width);
+        add("blk.0.ffn_up.weight", width, width);
+        add("blk.0.ffn_down.weight", width, width);
+        if (bias_layout != layout::no_bias) {
+            float * bias = bias_layout == layout::packed ? add("blk.0.attn_qkv.bias", width + 2 * kv) : add("blk.0.attn_v.bias", kv);
+            if (bias_layout == layout::packed) {
+                std::fill_n(bias, width + kv, 0.0f);
+                bias += width + kv;
+            }
+            std::fill_n(bias, kv, 0.5f);
+        }
+        const std::string path = get_tmp_gguf_path();
+        auto close_file = [&](FILE * f) {
+            std::fclose(f);
+            std::error_code ec;
+            std::filesystem::remove(path, ec);
+        };
+        std::unique_ptr<FILE, decltype(close_file)> file(ggml_fopen(path.c_str(), "w+bx"), close_file);
+        GGML_ASSERT(file && gguf_write_to_file_ptr(meta.get(), file.get(), false));
+        std::rewind(file.get());
+        auto mc = get_model_and_ctx(nullptr, file.get(), 42, 0.1f, devs, split_mode);
+        return get_logits(mc.first.get(), mc.second.get(), {1, 12, 7, 42});
+    };
+    const auto packed = run(layout::packed);
+    const double partial_error = nmse(packed, run(layout::value_only));
+    const double zero_error = nmse(packed, run(layout::no_bias));
+    LOG_INF("fused QKV V bias: nmse(partial, packed) = %.2e, nmse(zero, packed) = %.2e\n", partial_error, zero_error);
+    return partial_error < 1e-10 && zero_error > 1e-6;
 }
 
 // entries [n/4, n/2) are embd rows, decoded either as token/embd/token chunks or as one mixed batch
@@ -1240,6 +1314,21 @@ static int test_backends(const std::string & arch_filter, const size_t seed, con
     bool all_ok = true;
     size_t n_tests = 0;
     size_t n_failed = 0;
+    for (llm_arch arch : {LLM_ARCH_LLAMA, LLM_ARCH_QWEN2, LLM_ARCH_OLMO}) {
+        if (arch_matches(arch_filter, arch)) {
+            for (const auto & dc : dev_configs) {
+                if (!dc.host_experts && !dc.devs.empty() && (dc.split_mode != LLAMA_SPLIT_MODE_TENSOR || llama_arch_supports_sm_tensor(arch))) {
+                    ++n_tests;
+                    if (!test_fused_qkv_bias(arch, dc.devs, dc.split_mode)) {
+                        LOG_ERR("fused QKV bias mismatch on %s\n", dc.label.c_str());
+                        all_ok = false;
+                        ++n_failed;
+                    }
+                }
+            }
+        }
+    }
+
     common_log_flush(common_log_main());
     LOG(template_header.c_str(), "Model arch.", "Device", "Config", "NMSE vs. CPU", "Roundtrip", "Mixed batch");
     LOG("|");
