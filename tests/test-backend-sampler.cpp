@@ -2,6 +2,7 @@
 #include "ggml-cpp.h"
 #include "llama.h"
 #include "llama-cpp.h"
+#include "../src/llama-sampler.h"
 #include "common.h"
 #include "sampling.h"
 
@@ -1208,6 +1209,114 @@ static void test_min_p_lower_cutoff(const test_params & params) {
     }
 }
 
+static void check_min_p_floor_graph(ggml_backend_t backend, int n) {
+    constexpr int floor = 140000;
+    const bool covered = n <= floor;
+    llama_sampler_i forwarded{};
+    llama_sampler_ptr chain(llama_sampler_chain_init(llama_sampler_chain_default_params()));
+    auto * min_p = llama_sampler_init_min_p(0.5f, floor);
+    // A custom interface can forward to the same callbacks.
+    forwarded = *min_p->iface;
+    min_p->iface = &forwarded;
+    llama_sampler_chain_add(chain.get(), min_p);
+    if (covered) {
+        llama_sampler_chain_add(chain.get(), llama_sampler_init_penalties(n, 1, 1.0f, 1.0f, 0.0f));
+        llama_sampler_accept(chain.get(), 1);
+    }
+    if (!chain->iface->backend_init(chain.get(), ggml_backend_get_default_buffer_type(backend), 1)) {
+        return;
+    }
+
+    constexpr int nodes = 128;
+    ggml_context_ptr ctx(ggml_init({nodes*ggml_tensor_overhead() + ggml_graph_overhead_custom(nodes, false), nullptr, true}));
+    GGML_ASSERT(ctx);
+    auto * graph = ggml_new_graph_custom(ctx.get(), nodes, false);
+    auto * input = ggml_new_tensor_1d(ctx.get(), GGML_TYPE_F32, n);
+    llama_sampler_data data{input, nullptr, nullptr, nullptr};
+    chain->iface->backend_apply(chain.get(), ctx.get(), graph, &data);
+    GGML_ASSERT(!data.candidates);
+    ggml_build_forward_expand(graph, data.logits);
+    const auto budget = static_cast<const llama_sampler_chain *>(chain->ctx)->n_nodes;
+    uint32_t n_tensors = 0;
+    for (auto * t = ggml_get_first_tensor(ctx.get()); t; t = ggml_get_next_tensor(ctx.get(), t)) {
+        ++n_tensors;
+    }
+    GGML_ASSERT(budget >= n_tensors && budget >= (uint32_t) ggml_graph_n_nodes(graph));
+    if (!covered) {
+        llama_sampler_i extra = *min_p->iface;
+        llama_sampler_ptr custom(llama_sampler_init_min_p(0.5f, floor));
+        static const auto apply = extra.backend_apply;
+        extra.backend_apply = [](llama_sampler * smpl, ggml_context * c, ggml_cgraph * g, llama_sampler_data * d) {
+            apply(smpl, c, g, d);
+            d->logits = ggml_cross_entropy_loss(c, d->logits, d->logits);
+        };
+        custom->iface = &extra;
+        const bool accepted = custom->iface->backend_init(custom.get(), ggml_backend_get_default_buffer_type(backend), 1);
+        auto * loss = ggml_cross_entropy_loss(ctx.get(), input, input);
+        GGML_ASSERT(accepted == ggml_backend_supports_op(backend, loss));
+    }
+    ggml_backend_buffer_ptr buffer(ggml_backend_alloc_ctx_tensors(ctx.get(), backend));
+    GGML_ASSERT(buffer);
+
+    std::vector<float> row(n, 1.0f);
+    if (covered) {
+        row[1] = -4.0f;
+        row[2] = -0.0f;
+    } else {
+        std::fill(row.begin() + floor, row.end(), -4.0f);
+    }
+    ggml_backend_tensor_set(input, row.data(), 0, ggml_nbytes(input));
+    chain->iface->backend_set_input(chain.get());
+    GGML_ASSERT(ggml_backend_graph_compute(backend, graph) == GGML_STATUS_SUCCESS);
+    std::vector<float> result(n);
+    ggml_backend_tensor_get(input, result.data(), 0, ggml_nbytes(input));
+    GGML_ASSERT(std::memcmp(result.data(), row.data(), ggml_nbytes(input)) == 0);
+    if (covered) {
+        row[1] -= 1.0f;
+    } else {
+        std::fill(row.begin() + floor, row.end(), -INFINITY);
+    }
+    GGML_ASSERT(ggml_nbytes(data.logits) == ggml_nbytes(input));
+    ggml_backend_tensor_get(data.logits, result.data(), 0, ggml_nbytes(data.logits));
+    GGML_ASSERT(std::memcmp(result.data(), row.data(), ggml_nbytes(input)) == 0);
+    printf("min-p floor: %s verified %d words\n", ggml_backend_name(backend), n);
+}
+
+static void test_min_p_whole_row(const test_params & params) {
+    for (auto type : { GGML_BACKEND_DEVICE_TYPE_CPU, GGML_BACKEND_DEVICE_TYPE_GPU }) {
+        if ((params.device == "cpu" && type != GGML_BACKEND_DEVICE_TYPE_CPU) ||
+            (params.device == "gpu" && type != GGML_BACKEND_DEVICE_TYPE_GPU)) {
+            continue;
+        }
+        if (auto * dev = ggml_backend_dev_by_type(type)) {
+            ggml_backend_ptr backend(ggml_backend_dev_init(dev, nullptr));
+            GGML_ASSERT(backend);
+            check_min_p_floor_graph(backend.get(), 151936);
+            check_min_p_floor_graph(backend.get(), 8);
+        }
+    }
+    const std::string prompt = "Hello";
+    const auto logits = decode_raw_logits(params, prompt);
+    for (const float p : { 0.5f, 1.0f, 1.25f }) {
+        const auto setup = [&](llama_sampler * chain) {
+            const llama_logit_bias bias[] = {{ 19, 8.0f }, { 5, 4.0f }, { 13, 3.0f }, { 2, 1.0f }};
+            llama_sampler_chain_add(chain, llama_sampler_init_temp(INFINITY));
+            llama_sampler_chain_add(chain, llama_sampler_init_logit_bias((int32_t) logits.size(), 4, bias));
+            llama_sampler_chain_add(chain, llama_sampler_init_top_k(4));
+            llama_sampler_chain_add(chain, llama_sampler_init_min_p(p, 4));
+        };
+        const auto result = run_sampler_comparison(params, prompt, logits, setup, [](llama_sampler *) {});
+        GGML_ASSERT(result.expected.size() == 4 && result.actual.candidates.size() == 4 && result.actual.logits.size() == 4);
+        auto expected = map_logits(result.expected);
+        for (size_t i = 0; i < result.actual.logits.size(); ++i) {
+            const auto item = expected.find(result.actual.candidates[i]);
+            GGML_ASSERT(item != expected.end());
+            GGML_ASSERT(result.actual.logits[i] == item->second);
+            expected.erase(item);
+        }
+    }
+}
+
 static void test_min_p_above_one(const test_params & params) {
     const std::string prompt = "Hello";
     const auto logits = decode_raw_logits(params, prompt);
@@ -2192,6 +2301,7 @@ static const backend_test_case BACKEND_TESTS[] = {
     { "test_top_p",                  test_top_p,                  true },
     { "test_min_p",                  test_min_p,                  true },
     { "test_min_p_threshold",        test_min_p_threshold,        true },
+    { "test_min_p_whole_row",        test_min_p_whole_row,        true },
     { "test_min_p_lower_cutoff",     test_min_p_lower_cutoff,     true },
     { "test_min_p_above_one",        test_min_p_above_one,        true },
     { "test_logit_bias",             test_logit_bias,             true },

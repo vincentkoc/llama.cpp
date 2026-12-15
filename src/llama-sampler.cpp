@@ -581,11 +581,14 @@ struct llama_sampler_backend_probe {
     ggml_cgraph * gf;
 };
 
+using llama_sampler_backend_apply_fn = decltype(llama_sampler_i::backend_apply);
+
 static llama_sampler_backend_probe llama_sampler_backend_probe_graph(
         llama_sampler * sampler,
         int64_t         n_candidates,
         uint32_t        max_nodes,
-        bool            with_candidates) {
+        bool            with_candidates,
+        llama_sampler_backend_apply_fn apply = nullptr) {
     ggml_init_params params = {
         /*.mem_size   =*/ max_nodes * ggml_tensor_overhead() + ggml_graph_overhead_custom(max_nodes, false),
         /*.mem_buffer =*/ nullptr,
@@ -610,7 +613,7 @@ static llama_sampler_backend_probe llama_sampler_backend_probe_graph(
     if (sampler->iface->backend_reset) {
         sampler->iface->backend_reset(sampler);
     }
-    sampler->iface->backend_apply(sampler, ctx, gf, &data);
+    (apply ? apply : sampler->iface->backend_apply)(sampler, ctx, gf, &data);
 
     for (auto * output : { data.logits, data.probs, data.sampled, data.candidates }) {
         if (output) {
@@ -638,14 +641,15 @@ static uint32_t llama_sampler_backend_probe_n_nodes(const llama_sampler_backend_
 // check if all ggml ops used by the sampler are supported by the backend
 static bool llama_sampler_backend_support(
         llama_sampler              * smpl,
-        ggml_backend_buffer_type_t   buft) {
+        ggml_backend_buffer_type_t   buft,
+        llama_sampler_backend_apply_fn apply = nullptr) {
     auto * device = ggml_backend_buft_get_device(buft);
     if (!device) {
         // CPU backend always supported
         return true;
     }
 
-    auto probe = llama_sampler_backend_probe_graph(smpl, 128*1024, GGML_DEFAULT_GRAPH_SIZE, true);
+    auto probe = llama_sampler_backend_probe_graph(smpl, 128*1024, GGML_DEFAULT_GRAPH_SIZE, true, apply);
 
     for (int i = 0; i < ggml_graph_n_nodes(probe.gf); i++) {
         struct ggml_tensor * op = ggml_graph_node(probe.gf, i);
@@ -1817,6 +1821,10 @@ static void llama_sampler_min_p_free(struct llama_sampler * smpl) {
     delete (llama_sampler_min_p *) smpl->ctx;
 }
 
+template <bool check_support>
+static void llama_sampler_min_p_backend_apply(
+        llama_sampler * smpl, ggml_context * ctx, ggml_cgraph * gf, llama_sampler_data * data);
+
 static bool llama_sampler_min_p_backend_init(
         struct llama_sampler       * smpl,
         ggml_backend_buffer_type_t   buft,
@@ -1833,13 +1841,15 @@ static bool llama_sampler_min_p_backend_init(
         sctx->use_mask_below = reg && ggml_backend_reg_get_proc_address(reg, "ggml_mask_below");
     }
 
-    const bool res = llama_sampler_backend_support(smpl, buft);
+    const bool res = llama_sampler_backend_support(smpl, buft, llama_sampler_min_p_backend_apply<true>) &&
+        (smpl->iface->backend_apply == llama_sampler_min_p_backend_apply<false> || llama_sampler_backend_support(smpl, buft));
 
     sctx->init(res);
 
     return res;
 }
 
+template <bool check_support>
 static void llama_sampler_min_p_backend_apply(
         struct llama_sampler      * smpl,
         struct ggml_context       * ctx,
@@ -1849,6 +1859,12 @@ static void llama_sampler_min_p_backend_apply(
 
     struct ggml_tensor * logits = ggml_reshape_1d(ctx, data->logits, ggml_nelements(data->logits));
 
+    const bool keep_all = !check_support && logits->ne[0] > 0 && sctx->min_keep >= (uint64_t) logits->ne[0];
+    if (check_support && sctx->min_keep > 0) {
+        ggml_build_forward_expand(gf, ggml_dup(ctx, logits));
+    }
+
+    // Build the filter tensors even for a covered row. The fixed-width probe must count them for wider rows.
     struct ggml_tensor * max_idx = ggml_argmax(ctx, logits);
     ggml_set_name(max_idx, "max_idx");
 
@@ -1865,7 +1881,7 @@ static void llama_sampler_min_p_backend_apply(
     }
 
     if (sctx->use_mask_below) {
-        data->logits = ggml_mask_below(ctx, logits, threshold);
+        data->logits = keep_all ? ggml_dup(ctx, logits) : ggml_mask_below(ctx, logits, threshold);
         ggml_set_name(data->logits, "min_p_logits");
         return;
     }
@@ -1886,16 +1902,16 @@ static void llama_sampler_min_p_backend_apply(
     struct ggml_tensor * min_p_bias = ggml_log(ctx, mask);
     ggml_set_name(min_p_bias, "min_p_bias");
 
-    data->logits = ggml_add(ctx, logits, min_p_bias);
     if (sctx->p > 1.0f) {
         // Keep one maximum if every logit is below the threshold.
-        struct ggml_tensor * rows = ggml_reshape_2d(ctx, data->logits, 1, logits->ne[0]);
+        struct ggml_tensor * filtered = ggml_add(ctx, logits, min_p_bias);
+        struct ggml_tensor * rows = ggml_reshape_2d(ctx, filtered, 1, logits->ne[0]);
         rows = ggml_set_rows(ctx, rows, max_logit, max_idx);
-        data->logits = ggml_reshape_1d(ctx, rows, logits->ne[0]);
+        data->logits = keep_all ? ggml_dup(ctx, logits) : ggml_reshape_1d(ctx, rows, logits->ne[0]);
+    } else {
+        data->logits = keep_all ? ggml_dup(ctx, logits) : ggml_add(ctx, logits, min_p_bias);
     }
     ggml_set_name(data->logits, "min_p_logits");
-
-    GGML_UNUSED(gf);
 }
 
 static struct llama_sampler_i llama_sampler_min_p_i = {
@@ -1907,7 +1923,7 @@ static struct llama_sampler_i llama_sampler_min_p_i = {
     /* .free              = */ llama_sampler_min_p_free,
     /* .backend_init      = */ llama_sampler_min_p_backend_init,
     /* .backend_accept    = */ nullptr,
-    /* .backend_apply     = */ llama_sampler_min_p_backend_apply,
+    /* .backend_apply     = */ llama_sampler_min_p_backend_apply<false>,
     /* .backend_set_input = */ nullptr,
     /* .backend_reset     = */ nullptr,
     /* .copy_state        = */ llama_sampler_backend_copy_state<llama_sampler_min_p>,
