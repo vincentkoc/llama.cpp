@@ -390,7 +390,7 @@ struct llama_file::impl {
     ~impl() {
         if (fd != -1) {
             close(fd);
-        } else if (owns_fp) {
+        } else if (fp && owns_fp) {
             std::fclose(fp);
         }
     }
@@ -449,6 +449,13 @@ uint32_t llama_file::read_u32() { return pimpl->read_u32(); }
 
 void llama_file::write_raw(const void * ptr, size_t len) const { pimpl->write_raw(ptr, len); }
 void llama_file::write_u32(uint32_t val) const { pimpl->write_u32(val); }
+
+void llama_file::close_write() {
+    GGML_ASSERT(pimpl->owns_fp && pimpl->fp);
+    if (std::fclose(std::exchange(pimpl->fp, nullptr)) != 0) {
+        throw std::runtime_error(format("failed to close file: %s", strerror(errno)));
+    }
+}
 
 // llama_mmap
 
