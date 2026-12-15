@@ -370,6 +370,10 @@ endif()
 llama_build(test-backend-ops.cpp LINK ggml Threads::Threads)
 
 llama_build_and_test(test-backend-tensor.cpp LINK ggml)
+if (GGML_CPU)
+    llama_test(test-backend-tensor NAME test-backend-meta-debug ARGS --meta-debug)
+    set_tests_properties(test-backend-meta-debug PROPERTIES ENVIRONMENT "GGML_META_DEBUG=1")
+endif()
 
 llama_build_and_test(test-tiled-mulmat.cpp  LABEL "main behavior backend"  LINK ggml)
 llama_build_and_test(test-model-load-cancel.cpp LABEL "model behavior")

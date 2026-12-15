@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 #include <vector>
 
 static size_t align_up(size_t x, size_t align) {
@@ -608,8 +609,47 @@ static bool test_mock() {
         test_mock_grouping();
 }
 
-int main() {
+static bool test_meta_debug() {
+    ggml_backend_dev_t cpu = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU);
+    if (!cpu) {
+        return false;
+    }
+    ggml_backend_dev_t shards[] = { cpu, cpu };
+    auto split = [](const ggml_tensor *, void *) -> ggml_backend_meta_split_state {
+        return { GGML_BACKEND_SPLIT_AXIS_1, {1, 2, 2, 1}, {1, 2}, 2 };
+    };
+    ggml_backend_dev_t meta = ggml_backend_meta_device(shards, 2, split, nullptr);
+    ggml_context_ptr ctx(ggml_init({2*ggml_tensor_overhead(), nullptr, true}));
+    if (!ctx) {
+        return false;
+    }
+    ggml_tensor * weight = ggml_new_tensor_2d(ctx.get(), GGML_TYPE_F32, 8, 9);
+    ggml_set_name(weight, "weight");
+    ggml_set_name(ggml_transpose(ctx.get(), weight), "transposed");
+
+    ggml_log_callback old_callback;
+    void * old_data;
+    ggml_log_get(&old_callback, &old_data);
+    std::string log;
+    ggml_log_set([](ggml_log_level, const char * text, void * data) {
+        static_cast<std::string *>(data)->append(text);
+    }, &log);
+    ggml_backend_buffer_ptr buf(ggml_backend_alloc_ctx_tensors_from_buft(ctx.get(), ggml_backend_dev_buffer_type(meta)));
+    ggml_log_set(old_callback, old_data);
+    const char * layout = "weight[NONE, 1, {1x1, 2x1 | 2x2, 1x2}]";
+    if (!buf || log.find(std::string("{} -> ") + layout) == std::string::npos ||
+                log.find(std::string("{") + layout + "} -> transposed[TRANSPOSE, 0, {5x1, 4x1}]") == std::string::npos) {
+        fprintf(stderr, "unexpected split state log:\n%s", log.c_str());
+        return false;
+    }
+    return true;
+}
+
+int main(int argc, char ** argv) {
     ggml_backend_load_all();
+    if (argc == 2 && strcmp(argv[1], "--meta-debug") == 0) {
+        return test_meta_debug() ? 0 : 1;
+    }
 
     // run the unified test set on each backend buffer type
     const size_t n_devs = ggml_backend_dev_count();
