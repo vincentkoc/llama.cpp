@@ -838,7 +838,9 @@ const func_builtins & value_string_t::get_builtins() const {
                 token = str.substr(0, pos);
                 result->push_back(mk_val<value_string>(token));
                 str.erase(0, pos + delim.length());
-                --maxsplit;
+                if (maxsplit > 0) {
+                    --maxsplit;
+                }
             }
             auto res = mk_val<value_string>(str);
             res->val_str.mark_input_based_on(args.get_pos(0)->val_str);
@@ -867,7 +869,9 @@ const func_builtins & value_string_t::get_builtins() const {
                 token = str.substr(pos + delim.length());
                 result->push_back(mk_val<value_string>(token));
                 str.erase(pos);
-                --maxsplit;
+                if (maxsplit > 0) {
+                    --maxsplit;
+                }
             }
             auto res = mk_val<value_string>(str);
             res->val_str.mark_input_based_on(args.get_pos(0)->val_str);

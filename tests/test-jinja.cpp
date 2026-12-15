@@ -1944,6 +1944,12 @@ static void test_string_methods(testing & t) {
         "a-b,c"
     );
 
+    test_template(t, "explicit separator with minimum split limit",
+        "{{ s.split('aa', limit)|join('|') }};{{ s.rsplit('aa', limit)|join('|') }}",
+        {{"s", "aaaaa"}, {"limit", INT64_MIN}},
+        "||a;a||"
+    );
+
     test_template(t, "string.rsplit() with sep",
         "{{ s.rsplit(',')|join('-') }}",
         {{"s", "a,b,c"}},
