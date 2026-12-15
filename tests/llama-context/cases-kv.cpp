@@ -196,6 +196,56 @@ struct case_seq_cp_overlap : ctx_test {
     }
 };
 
+static std::string dense_kv_skip_reason(model_run & mr) {
+    char arch_name[64] = {};
+    llama_model_meta_val_str(mr.model, "general.architecture", arch_name, sizeof(arch_name));
+    const auto arch = llama_arch_from_string(arch_name);
+    return (arch == LLM_ARCH_LLAMA || arch == LLM_ARCH_QWEN2) && llama_model_n_swa(mr.model) == 0
+        ? "" : "requires a dense Llama or Qwen2 KV cache";
+}
+
+struct case_seq_cp_empty : ctx_test {
+    const char * name() const override { return "cp_empty"; }
+
+    const char * description() const override {
+        return "copying an empty range preserves both sequences";
+    }
+
+    std::string skip_reason(model_run & mr) const override {
+        return dense_kv_skip_reason(mr);
+    }
+
+    case_result run(model_run & mr) const override {
+        const int n_vocab = llama_vocab_n_tokens(llama_model_get_vocab(mr.model));
+        for (int unified : {0, 1}) {
+            ctx_opts opts;
+            opts.n_ctx      = 256;
+            opts.n_batch    = 3;
+            opts.n_seq_max  = 2;
+            opts.kv_unified = unified;
+            auto ctx = mr.ctx(opts);
+            CTX_REQUIRE(ctx, "failed to create context");
+            auto mem = llama_get_memory(ctx.get());
+
+            std::vector<uint8_t> before[2];
+            for (llama_seq_id id : {0, 1}) {
+                CTX_REQUIRE(decode_gen(ctx.get(), n_vocab, id, 0, id == 0 ? 1 : 3), "failed to populate sequence");
+                CTX_REQUIRE(get_seq_state(ctx.get(), id, 0, before[id]), "could not save initial state");
+            }
+            for (llama_seq_id src : {0, 1}) {
+                for (const auto & range : {std::pair<llama_pos, llama_pos>{0, 0}, {-1, 0}, {2, 2}, {2, 1}, {256, 0}}) {
+                    llama_memory_seq_cp(mem, src, 1 - src, range.first, range.second);
+                    for (llama_seq_id id : {0, 1}) {
+                        std::vector<uint8_t> after;
+                        CTX_REQUIRE(get_seq_state(ctx.get(), id, 0, after) && after == before[id], "empty copy changed sequence state");
+                    }
+                }
+            }
+        }
+        return case_result::pass();
+    }
+};
+
 struct case_seq_keep_streams : ctx_test {
     const char * name() const override { return "seq_keep_streams"; }
 
@@ -204,11 +254,7 @@ struct case_seq_keep_streams : ctx_test {
     }
 
     std::string skip_reason(model_run & mr) const override {
-        char arch_name[64] = {};
-        llama_model_meta_val_str(mr.model, "general.architecture", arch_name, sizeof(arch_name));
-        const auto arch = llama_arch_from_string(arch_name);
-        return (arch == LLM_ARCH_LLAMA || arch == LLM_ARCH_QWEN2) && llama_model_n_swa(mr.model) == 0
-            ? "" : "requires a dense Llama or Qwen2 KV cache";
+        return dense_kv_skip_reason(mr);
     }
 
     case_result run(model_run & mr) const override {
@@ -1102,6 +1148,7 @@ std::vector<ctx_test_ptr> make_kv_cases() {
     cases.push_back(std::make_unique<case_prompt_checkpoint>());
     cases.push_back(std::make_unique<case_seq_rm_isolated>());
     cases.push_back(std::make_unique<case_seq_cp_overlap>());
+    cases.push_back(std::make_unique<case_seq_cp_empty>());
     cases.push_back(std::make_unique<case_seq_keep_streams>());
     cases.push_back(std::make_unique<case_state_load>());
     cases.push_back(std::make_unique<case_seq_cp>(false));

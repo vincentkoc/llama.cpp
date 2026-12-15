@@ -516,6 +516,11 @@ void llama_kv_cache::seq_cp(llama_seq_id seq_id_src, llama_seq_id seq_id_dst, ll
     GGML_ASSERT(seq_id_src >= 0 && (size_t) seq_id_src < seq_to_stream.size());
     GGML_ASSERT(seq_id_dst >= 0 && (size_t) seq_id_dst < seq_to_stream.size());
 
+    p0 = std::max<llama_pos>(p0, 0);
+    if (p1 >= 0 && p0 >= p1) {
+        return;
+    }
+
     const auto s0 = seq_to_stream[seq_id_src];
     const auto s1 = seq_to_stream[seq_id_dst];
 
@@ -527,10 +532,6 @@ void llama_kv_cache::seq_cp(llama_seq_id seq_id_src, llama_seq_id seq_id_dst, ll
 
         if (seq_id_src == seq_id_dst) {
             return;
-        }
-
-        if (p0 < 0) {
-            p0 = 0;
         }
 
         if (p1 < 0) {
