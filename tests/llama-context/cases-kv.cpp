@@ -247,6 +247,64 @@ struct case_seq_cp_empty : ctx_test {
     }
 };
 
+struct case_seq_cp_disjoint : ctx_test {
+    const char * name() const override { return "cp_disjoint"; }
+
+    const char * description() const override {
+        return "a copy range without source positions preserves both dedicated streams";
+    }
+
+    std::string skip_reason(model_run & mr) const override {
+        return dense_kv_skip_reason(mr);
+    }
+
+    case_result run(model_run & mr) const override {
+        ctx_opts opts;
+        opts.n_ctx      = 256;
+        opts.n_batch    = 3;
+        opts.n_seq_max  = 2;
+        opts.kv_unified = 0;
+        auto ctx = mr.ctx(opts);
+        CTX_REQUIRE(ctx, "failed to create context");
+        auto mem = llama_get_memory(ctx.get());
+        const int n_vocab = llama_vocab_n_tokens(llama_model_get_vocab(mr.model));
+
+        for (llama_seq_id src : {0, 1}) {
+            const llama_seq_id dst = 1 - src;
+            llama_memory_clear(mem, true);
+            CTX_REQUIRE(decode_gen(ctx.get(), n_vocab, src, 255, 258), "failed to populate the source");
+            CTX_REQUIRE(llama_memory_seq_rm(mem, src, 256, 257), "failed to remove the middle position");
+            CTX_REQUIRE(decode_gen(ctx.get(), n_vocab, dst, 0, 2), "failed to populate the destination");
+
+            std::vector<uint8_t> before[2];
+            for (llama_seq_id id : {src, dst}) {
+                CTX_REQUIRE(get_seq_state(ctx.get(), id, 0, before[id]), "could not save initial state");
+            }
+            for (const auto & range : {std::pair<llama_pos, llama_pos>{258, -1}, {256, 257}, {0, 255}}) {
+                llama_memory_seq_cp(mem, src, dst, range.first, range.second);
+                for (llama_seq_id id : {src, dst}) {
+                    std::vector<uint8_t> after;
+                    CTX_REQUIRE(get_seq_state(ctx.get(), id, 0, after) && after == before[id], "disjoint copy changed sequence state");
+                }
+            }
+
+            std::vector<uint8_t> reference, after;
+            llama_memory_seq_cp(mem, src, dst, 0, -1);
+            CTX_REQUIRE(get_seq_state(ctx.get(), dst, 0, reference), "could not save the full copy");
+            CTX_REQUIRE(llama_memory_seq_rm(mem, dst, -1, -1), "could not clear the destination");
+            CTX_REQUIRE(decode_gen(ctx.get(), n_vocab, dst, 0, 3), "failed to overwrite the previous destination payload");
+            llama_memory_seq_cp(mem, src, dst, 255, -1);
+            llama_memory_seq_cp(mem, dst, src, 258, -1);
+            CTX_REQUIRE(get_seq_state(ctx.get(), dst, 0, after) && after == reference, "disjoint copy lost a pending transfer");
+
+            CTX_REQUIRE(llama_memory_seq_rm(mem, src, -1, -1), "could not clear the source");
+            llama_memory_seq_cp(mem, src, dst, -1, -1);
+            CTX_REQUIRE(llama_memory_seq_pos_max(mem, dst) == -1, "unbounded empty source did not clear the destination");
+        }
+        return case_result::pass();
+    }
+};
+
 struct case_seq_cp_max : ctx_test {
     const char * name() const override { return "cp_max"; }
 
@@ -1191,6 +1249,7 @@ std::vector<ctx_test_ptr> make_kv_cases() {
     cases.push_back(std::make_unique<case_seq_rm_isolated>());
     cases.push_back(std::make_unique<case_seq_cp_overlap>());
     cases.push_back(std::make_unique<case_seq_cp_empty>());
+    cases.push_back(std::make_unique<case_seq_cp_disjoint>());
     cases.push_back(std::make_unique<case_seq_cp_max>());
     cases.push_back(std::make_unique<case_seq_keep_streams>());
     cases.push_back(std::make_unique<case_state_load>());

@@ -558,6 +558,14 @@ void llama_kv_cache::seq_cp(llama_seq_id seq_id_src, llama_seq_id seq_id_dst, ll
 
     GGML_ASSERT(is_full && "seq_cp() is only supported for full KV buffers");
 
+    const auto & positions = v_cells[s0].seq_pos_get(seq_id_src);
+    if ((p0 > 0 || p1 >= 0) && !positions.empty()) {
+        const auto first = positions.lower_bound({p0, 0});
+        if (first == positions.end() || (p1 >= 0 && first->first >= p1)) {
+            return;
+        }
+    }
+
     // enqueue the copy operation - the buffer copy will be performed during the next update
     sc_info.ssrc.push_back(s0);
     sc_info.sdst.push_back(s1);
