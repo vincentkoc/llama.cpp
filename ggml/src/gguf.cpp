@@ -870,19 +870,21 @@ static struct gguf_context * gguf_init_from_reader(const struct gguf_reader & gr
 
         struct ggml_context * ctx_data = *params.ctx;
 
-        struct ggml_tensor * data = nullptr;
-
         if (!params.no_alloc) {
-            data = ggml_new_tensor_1d(ctx_data, GGML_TYPE_I8, ctx->size);
-
-            ok = ok && data != nullptr;
-
-            if (ok) {
-                ggml_set_name(data, "GGUF tensor data binary blob");
+            const std::string name = std::string("GGUF tensor data binary blob").substr(0, GGML_MAX_NAME - 1);
+            if (seen_tensor_names.count(name)) {
+                // A file tensor owns this name. Keep the backing buffer out of tensor lookup.
+                ctx->data = ggml_new_buffer(ctx_data, ctx->size);
+            } else {
+                ggml_tensor * data = ggml_new_tensor_1d(ctx_data, GGML_TYPE_I8, ctx->size);
+                if (data) {
+                    ggml_set_name(data, name.c_str());
+                    ctx->data = data->data;
+                }
             }
 
             // read the binary blob with the tensor data
-            ok = ok && gr.read(data->data, ctx->size);
+            ok = ok && ctx->data != nullptr && gr.read(ctx->data, ctx->size);
 
             if (!ok) {
                 GGML_LOG_ERROR("%s: failed to read tensor data binary blob\n", __func__);
@@ -891,8 +893,6 @@ static struct gguf_context * gguf_init_from_reader(const struct gguf_reader & gr
                 gguf_free(ctx);
                 return nullptr;
             }
-
-            ctx->data = data->data;
         }
 
         ggml_set_no_alloc(ctx_data, true);
@@ -913,7 +913,7 @@ static struct gguf_context * gguf_init_from_reader(const struct gguf_reader & gr
 
             // point the data member to the appropriate location in the binary blob using the tensor info
             if (!params.no_alloc) {
-                cur->data = (char *) data->data + info.offset;
+                cur->data = (char *) ctx->data + info.offset;
             }
         }
 

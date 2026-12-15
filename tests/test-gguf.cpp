@@ -1497,6 +1497,27 @@ static void test_writer_alignment() {
     ggml_free(tensors);
 }
 
+static void test_data_tensor_name() {
+    ggml_context * tensors = ggml_init({4096, nullptr, false});
+    gguf_context * writer = gguf_init_empty();
+    ggml_tensor * orig = ggml_new_tensor_1d(tensors, GGML_TYPE_I32, 1);
+    ggml_set_name(orig, "GGUF tensor data binary blob");
+    *(int32_t *) orig->data = 17;
+    gguf_add_tensor(writer, orig);
+    std::vector<int8_t> bytes;
+    gguf_write_to_buf(writer, bytes, false);
+    ggml_context * data = nullptr;
+    gguf_context * reader = gguf_init_from_buffer(bytes.data(), bytes.size(), {false, &data});
+    GGML_ASSERT(reader && data);
+    ggml_tensor * t = ggml_get_tensor(data, orig->name);
+    GGML_ASSERT(t && t->type == GGML_TYPE_I32 && ggml_nelements(t) == 1);
+    GGML_ASSERT(*(int32_t *) t->data == 17);
+    gguf_free(reader);
+    ggml_free(data);
+    gguf_free(writer);
+    ggml_free(tensors);
+}
+
 static void print_usage() {
     printf("usage: test-gguf [seed]\n");
     printf("  if no seed is unspecified then a random seed is used\n");
@@ -1510,6 +1531,7 @@ int main(int argc, char ** argv) {
 
     test_copy_binary_strings();
     test_writer_alignment();
+    test_data_tensor_name();
 
     std::random_device rd;
     const unsigned int seed = argc < 2 ? rd() : std::stoi(argv[1]);
