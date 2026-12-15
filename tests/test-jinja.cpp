@@ -440,8 +440,9 @@ static void test_expressions(testing & t) {
         "1.5,0.5,-0.5,1.5,-0.0"
     );
 
-    test_template(t, "mixed modulo with a rounded integer divisor", "{{ (2.0 % n) == -9007199254740990.0 }}",
-        {{"n", INT64_C(-9007199254740993)}}, "True");
+    test_template(t, "mixed modulo rounds the integer operand on either side",
+        "{{ (2.0 % n) == -9007199254740990.0 }},{{ (n % 2.0) == 0.0 }}",
+        {{"n", INT64_C(-9007199254740993)}}, "True,True");
     test_template_error(t, "integer modulo by zero", "{{ 1 % 0 }}", "integer modulo by zero");
     test_template_error(t, "float modulo by zero", "{{ 1.0 % 0.0 }}", "float modulo by zero");
 
