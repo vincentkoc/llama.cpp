@@ -1497,6 +1497,57 @@ static void test_writer_alignment() {
     ggml_free(tensors);
 }
 
+static void test_empty_tensor_shapes(const std::vector<int> & empty_axes, bool with_value) {
+    ggml_context * tensors = ggml_init({8192, nullptr, false});
+    gguf_context * writer = gguf_init_empty();
+    for (int axis : empty_axes) {
+        int64_t ne[GGML_MAX_DIMS] = {3, 1, 1, 1};
+        ne[axis] = 0;
+        ggml_tensor * t = ggml_new_tensor(tensors, GGML_TYPE_F32, GGML_MAX_DIMS, ne);
+        ggml_format_name(t, "empty%d", axis);
+        gguf_add_tensor(writer, t);
+    }
+    if (with_value) {
+        ggml_tensor * value = ggml_new_tensor_1d(tensors, GGML_TYPE_I32, 1);
+        ggml_set_name(value, "value");
+        *(int32_t *) value->data = 17;
+        gguf_add_tensor(writer, value);
+    }
+
+    for (bool only_meta : {true, false}) {
+        std::vector<int8_t> bytes;
+        gguf_write_to_buf(writer, bytes, only_meta);
+        FILE * file = tmpfile();
+#ifndef _WIN32
+        GGML_ASSERT(file);
+#endif
+        if (file) {
+            GGML_ASSERT(gguf_write_to_file_ptr(writer, file, only_meta));
+            GGML_ASSERT(ftell(file) == (long) bytes.size());
+            rewind(file);
+            std::vector<int8_t> from_file(bytes.size());
+            GGML_ASSERT(fread(from_file.data(), 1, from_file.size(), file) == bytes.size());
+            GGML_ASSERT(from_file == bytes);
+            fclose(file);
+        }
+
+        ggml_context * data = nullptr;
+        gguf_context * reader = gguf_init_from_buffer(bytes.data(), bytes.size(), {only_meta, &data});
+        GGML_ASSERT(reader && data);
+        for (ggml_tensor * t = ggml_get_first_tensor(tensors); t; t = ggml_get_next_tensor(tensors, t)) {
+            const ggml_tensor * loaded = ggml_get_tensor(data, t->name);
+            GGML_ASSERT(loaded && ggml_are_same_shape(t, loaded));
+        }
+        if (!only_meta && with_value) {
+            GGML_ASSERT(*(int32_t *) ggml_get_tensor(data, "value")->data == 17);
+        }
+        gguf_free(reader);
+        ggml_free(data);
+    }
+    gguf_free(writer);
+    ggml_free(tensors);
+}
+
 static void test_data_tensor_name() {
     ggml_context * tensors = ggml_init({4096, nullptr, false});
     gguf_context * writer = gguf_init_empty();
@@ -1539,6 +1590,8 @@ int main(int argc, char ** argv) {
     test_large_row_size();
     test_copy_binary_strings();
     test_writer_alignment();
+    test_empty_tensor_shapes({1}, false);
+    test_empty_tensor_shapes({0, 1, 2, 3}, true);
     test_data_tensor_name();
 
     std::random_device rd;

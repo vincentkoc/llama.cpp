@@ -884,7 +884,7 @@ static struct gguf_context * gguf_init_from_reader(const struct gguf_reader & gr
             }
 
             // read the binary blob with the tensor data
-            ok = ok && ctx->data != nullptr && gr.read(ctx->data, ctx->size);
+            ok = ok && (ctx->size == 0 || (ctx->data != nullptr && gr.read(ctx->data, ctx->size)));
 
             if (!ok) {
                 GGML_LOG_ERROR("%s: failed to read tensor data binary blob\n", __func__);
@@ -912,7 +912,7 @@ static struct gguf_context * gguf_init_from_reader(const struct gguf_reader & gr
             ggml_set_name(cur, info.t.name);
 
             // point the data member to the appropriate location in the binary blob using the tensor info
-            if (!params.no_alloc) {
+            if (ctx->data != nullptr) {
                 cur->data = (char *) ctx->data + info.offset;
             }
         }
@@ -1535,7 +1535,10 @@ struct gguf_writer_base {
     void write_tensor_meta(const struct gguf_tensor_info & info) {
         write(info.t.name);
 
-        const uint32_t n_dims = ggml_n_dims(&info.t);
+        uint32_t n_dims = GGML_MAX_DIMS;
+        while (n_dims > 1 && info.t.ne[n_dims - 1] == 1) {
+            --n_dims;
+        }
         write(n_dims);
 
         for (uint32_t j = 0; j < n_dims; ++j) {
@@ -1579,6 +1582,9 @@ struct gguf_writer_buf final : public gguf_writer_base {
     void write_tensor_data(const struct gguf_tensor_info & info, const size_t offset_data, const size_t alignment) override {
         GGML_ASSERT(buf.size() - offset_data == info.offset);
 
+        if (ggml_is_empty(&info.t)) {
+            return;
+        }
         GGML_ASSERT(ggml_is_contiguous(&info.t));
         const size_t nbytes = ggml_nbytes(&info.t);
 
@@ -1637,6 +1643,9 @@ struct gguf_writer_file final : public gguf_writer_base {
     void write_tensor_data(const struct gguf_tensor_info & info, const size_t offset_data, const size_t alignment) override {
         GGML_ASSERT(written_bytes - offset_data == info.offset);
 
+        if (ggml_is_empty(&info.t)) {
+            return;
+        }
         GGML_ASSERT(ggml_is_contiguous(&info.t));
         const size_t nbytes = ggml_nbytes(&info.t);
 
