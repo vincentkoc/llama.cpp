@@ -1099,7 +1099,7 @@ int64_t llama_context::output_resolve_row(int32_t i) const {
 
     // support negative indices (last output row)
     if (i < 0) {
-        j = n_outputs + i;
+        j = int64_t(n_outputs) + i;
         if (j < 0) {
             throw std::runtime_error(format("negative index out of range [0, %d)", n_outputs));
         }
@@ -1135,11 +1135,7 @@ float * llama_context::get_logits_ith(int32_t i) {
         return logits.data + j*model.vocab.n_tokens();
     } catch (const std::exception & err) {
         LLAMA_LOG_ERROR("%s: invalid logits id %d, reason: %s\n", __func__, i, err.what());
-#ifndef NDEBUG
-        GGML_ABORT("fatal error");
-#else
         return nullptr;
-#endif
     }
 }
 
@@ -1166,11 +1162,7 @@ float * llama_context::get_embeddings_ith(int32_t i) {
         return embd.data + j*n_embd_out;
     } catch (const std::exception & err) {
         LLAMA_LOG_ERROR("%s: invalid embeddings id %d, reason: %s\n", __func__, i, err.what());
-#ifndef NDEBUG
-        GGML_ABORT("fatal error");
-#else
         return nullptr;
-#endif
     }
 }
 

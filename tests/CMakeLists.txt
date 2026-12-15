@@ -336,6 +336,12 @@ set_tests_properties(test-download-model PROPERTIES FIXTURES_SETUP test-download
 llama_test(test-llama-context  NAME test-llama-context-model  LABEL "model behavior backend"  ARGS -m "${MODEL_DEST}")
 set_tests_properties(test-llama-context-model PROPERTIES FIXTURES_REQUIRED test-download-model)
 
+llama_build(test-output-rows.cpp LINK llama)
+foreach(output IN ITEMS logits embeddings)
+    llama_test(test-output-rows NAME test-output-rows-${output} LABEL "model behavior" ARGS "${MODEL_DEST}" ${output})
+    set_tests_properties(test-output-rows-${output} PROPERTIES FIXTURES_REQUIRED test-download-model)
+endforeach()
+
 if (UNIX AND NOT EMSCRIPTEN)
     llama_build_and_test(test-state-write-error.cpp  LABEL "model behavior"  ARGS "${MODEL_DEST}")
     set_tests_properties(test-state-write-error PROPERTIES FIXTURES_REQUIRED test-download-model)
