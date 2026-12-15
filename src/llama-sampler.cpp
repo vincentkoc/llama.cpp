@@ -4348,6 +4348,10 @@ uint32_t llama_sampler_get_seed(const struct llama_sampler * smpl) {
         return ((const llama_sampler_mirostat_v2 *) smpl->ctx)->seed_cur;
     }
 
+    if (smpl->iface == &llama_sampler_adaptive_p_i) {
+        return ((const llama_sampler_adaptive_p *) smpl->ctx)->seed_cur;
+    }
+
     if (smpl->iface == &llama_sampler_chain_i) {
         const auto * ctx = (const llama_sampler_chain *) smpl->ctx;
         for (auto it = ctx->samplers.rbegin(); it != ctx->samplers.rend(); ++it) {

@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <limits>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -116,6 +117,34 @@ static void test_mirostat_clone() {
         llama_sampler_free(cloned);
         llama_sampler_free(original);
     }
+}
+
+static void test_adaptive_p_seed() {
+    llama_sampler * chain = llama_sampler_chain_init(llama_sampler_chain_default_params());
+    llama_sampler_chain_add(chain, llama_sampler_init_dist(7));
+    llama_sampler * adaptive = llama_sampler_init_adaptive_p(0.25f, 0.9f, 12345);
+    llama_sampler_chain_add(chain, adaptive);
+
+    GGML_ASSERT(llama_sampler_get_seed(adaptive) == 12345);
+    GGML_ASSERT(llama_sampler_get_seed(chain) == 12345);
+    llama_sampler_reset(chain);
+    GGML_ASSERT(llama_sampler_get_seed(chain) == 12345);
+    llama_sampler_free(chain);
+
+    const std::vector<float> logits(256, 0.0f);
+    const std::vector<float> weights(logits.size(), 1.0f);
+    std::discrete_distribution<int> dist(weights.begin(), weights.end());
+    adaptive = llama_sampler_init_adaptive_p(-1.0f, 0.9f, LLAMA_DEFAULT_SEED);
+    for (int pass = 0; pass < 2; ++pass) {
+        if (pass == 1) {
+            llama_sampler_reset(adaptive);
+        }
+        std::mt19937 replay(llama_sampler_get_seed(adaptive));
+        for (int i = 0; i < 8; ++i) {
+            GGML_ASSERT(sample_dist(adaptive, logits) == dist(replay));
+        }
+    }
+    llama_sampler_free(adaptive);
 }
 
 static void test_adaptive_p_clone() {
@@ -413,6 +442,7 @@ int main(void) {
     test_dist_singleton_rng();
     test_mirostat_clone();
     test_adaptive_p_clone();
+    test_adaptive_p_seed();
 
     test_temp({0.1f, 0.2f, 0.3f, 0.4f}, {0.1f, 0.2f, 0.3f, 0.4f}, 1.0f);
     test_temp({0.1f, 0.2f, 0.3f, 0.4f}, {0.0f, 0.0f, 0.0f, 1.0f}, 0.0f);
