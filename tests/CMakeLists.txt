@@ -336,6 +336,8 @@ set_tests_properties(test-download-model PROPERTIES FIXTURES_SETUP test-download
 llama_test(test-llama-context  NAME test-llama-context-model  LABEL "model behavior backend"  ARGS -m "${MODEL_DEST}")
 set_tests_properties(test-llama-context-model PROPERTIES FIXTURES_REQUIRED test-download-model)
 
+llama_build_and_test(test-results-nmse.cpp LABEL behavior)
+
 if (LLAMA_BUILD_TOOLS AND NOT EMSCRIPTEN AND NOT CMAKE_CROSSCOMPILING)
     llama_test_cmd(python3
         NAME test-results-write

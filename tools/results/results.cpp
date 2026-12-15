@@ -5,27 +5,11 @@
 #include "common.h"
 #include "arg.h"
 #include "log.h"
+#include "nmse.h"
 
 #include <cstdint>
 #include <string>
 #include <vector>
-
-// normalized mean squared error = mse(a, b) / mse(a, 0)
-static double nmse(const std::vector<float> & a, const std::vector<float> & b) {
-    GGML_ASSERT(a.size() == b.size());
-    double mse_a_b = 0.0;
-    double mse_a_0 = 0.0;
-
-    for (size_t i = 0; i < a.size(); i++) {
-        float a_i = a[i];
-        float b_i = b[i];
-
-        mse_a_b += (a_i - b_i) * (a_i - b_i);
-        mse_a_0 += a_i * a_i;
-    }
-
-    return mse_a_b / mse_a_0;
-}
 
 static std::vector<float> get_logits(
         llama_model * model, llama_context * lctx, const std::vector<llama_token> & tokens) {
@@ -129,7 +113,7 @@ int main(int argc, char ** argv) {
         const double nmse_val = nmse(logits_disk, logits_calc);
         LOG_INF("%s: NMSE=%.3e\n", __func__, nmse_val);
 
-        if (nmse_val > 1e-6) {
+        if (!(nmse_val <= 1e-6)) {
             printf("\033[1;31mFAIL\033[0m\n");
             return 1;
         }
