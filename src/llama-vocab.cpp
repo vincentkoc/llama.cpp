@@ -3472,7 +3472,10 @@ void llama_vocab::impl::load(llama_model_loader & ml, const LLM_KV & kv) {
         };
 
         auto _set_token_attr = [&] (const std::string & token, llama_token_attr attr, bool value) {
-            _set_tokenid_attr(token_to_id.at(token), attr, value);
+            const auto it = token_to_id.find(token);
+            if (it != token_to_id.end()) {
+                _set_tokenid_attr(it->second, attr, value);
+            }
         };
 
         std::string model_name;
