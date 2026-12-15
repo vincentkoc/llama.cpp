@@ -203,6 +203,7 @@ int llama_completion(int argc, char ** argv) {
         LOG_INF("\n");
     }
 
+    const bool atomic_save = common_arg_utils::is_truthy(common_get_env("LLAMA_PROMPT_CACHE_ATOMIC"));
     std::string path_session = params.path_prompt_cache;
     std::vector<llama_token> session_tokens;
 
@@ -642,7 +643,7 @@ int llama_completion(int argc, char ** argv) {
                 const bool is_last_batch = (n_consumed >= (int) embd_inp.size());
                 const bool save_now = session_do_save && is_last_batch;
                 session_tokens.insert(session_tokens.end(), embd.begin(), embd.end());
-                if (!common_prompt_batch_decode(ctx, session_tokens, embd.size(), n_past, params.n_batch, path_session, save_now)) {
+                if (!common_prompt_batch_decode_with_cache(ctx, session_tokens, embd.size(), n_past, params.n_batch, path_session, save_now, atomic_save)) {
                     return 1;
                 }
                 n_session_consumed += embd.size();
@@ -941,7 +942,7 @@ int llama_completion(int argc, char ** argv) {
     if (!path_session.empty() && params.prompt_cache_all && !params.prompt_cache_ro) {
         LOG("\n%s: saving final output to session file '%s'\n", __func__, path_session.c_str());
         session_tokens.insert(session_tokens.end(), embd.begin(), embd.end());
-        session_saved = llama_state_save_file(ctx, path_session.c_str(), session_tokens.data(), session_tokens.size());
+        session_saved = common_save_prompt_cache(ctx, path_session, session_tokens, atomic_save);
         if (session_saved) {
             LOG_INF("saved final session to %s, n_tokens = %zu\n", path_session.c_str(), session_tokens.size());
         }

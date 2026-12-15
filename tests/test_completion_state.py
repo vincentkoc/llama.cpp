@@ -1,4 +1,5 @@
 """Exercise prompt-cache reuse, extension and final save failures."""
+import os
 import resource
 import shutil
 import signal
@@ -8,10 +9,10 @@ import tempfile
 from pathlib import Path
 
 
-def limit_file_size():
+def limit_file_size(size):
     signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
     _, hard = resource.getrlimit(resource.RLIMIT_FSIZE)
-    resource.setrlimit(resource.RLIMIT_FSIZE, (0, hard))
+    resource.setrlimit(resource.RLIMIT_FSIZE, (size, hard))
 
 
 def main(binary, model):
@@ -21,9 +22,10 @@ def main(binary, model):
         cmd = [binary, "-m", model, "-n", "3", "-ngl", "0",
                "-c", "128", "-t", "1", "--no-warmup", "--temp", "0", "--prompt-cache"]
 
-        def run(cache, *args, limited=False, prompt="Once upon a time"):
+        def run(cache, *args, quota=None, atomic_save=False, prompt="Once upon a time"):
             return subprocess.run([*cmd, str(cache), "-p", prompt, *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                  stderr=subprocess.STDOUT, preexec_fn=limit_file_size if limited else None, timeout=60)
+                                  stderr=subprocess.STDOUT, env={**os.environ, "LLAMA_PROMPT_CACHE_ATOMIC": "1" if atomic_save else "0"},
+                                  preexec_fn=(lambda: limit_file_size(quota)) if quota is not None else None, timeout=60)
 
         initial = run(path)
         if initial.returncode or path.stat().st_size == 0:
@@ -42,10 +44,33 @@ def main(binary, model):
         if restored.returncode or b"session file has exact match for prompt!" not in restored.stdout:
             raise RuntimeError(restored.stdout[-2000:])
 
+        atomic = Path(tmp) / "atomic.bin"
+        linked = Path(tmp) / "original.bin"
+        shutil.copyfile(path, atomic)
+        os.link(atomic, linked)
+        original = atomic.read_bytes()
+        for args, prompt in [([], longer), (["--prompt-cache-all"], "Once upon a time")]:
+            result = run(atomic, *args, quota=12, atomic_save=True, prompt=prompt)
+            if (result.returncode != 1 or b"error saving session file" not in result.stdout
+                    or (b"saving final output to session file" in result.stdout) != bool(args)
+                    or atomic.read_bytes() != original or not os.path.samefile(atomic, linked)
+                    or list(Path(tmp).glob(".llama-cache-*"))):
+                raise RuntimeError(result.stdout[-2000:])
+            reopened = run(atomic, "--prompt-cache-ro")
+            if reopened.returncode or b"session file has exact match for prompt!" not in reopened.stdout:
+                raise RuntimeError(reopened.stdout[-2000:])
+        update = run(atomic, atomic_save=True, prompt=longer)
+        if (update.returncode or atomic.stat().st_mode & 0o777 != 0o600 or os.path.samefile(atomic, linked)
+                or linked.read_bytes() != original or list(Path(tmp).glob(".llama-cache-*"))):
+            raise RuntimeError(update.stdout[-2000:])
+        restored = run(atomic, "--prompt-cache-ro", prompt=longer)
+        if restored.returncode or b"session file has exact match for prompt!" not in restored.stdout:
+            raise RuntimeError(restored.stdout[-2000:])
+
         saved = run(path, "--prompt-cache-all")
         if saved.returncode or b"saved final session" not in saved.stdout:
             raise RuntimeError(saved.stdout[-2000:])
-        result = run(failed, "--prompt-cache-all", limited=True)
+        result = run(failed, "--prompt-cache-all", quota=0)
         if (b"saving final output to session file" not in result.stdout or
                 result.returncode != 1 or b"saved final session" in result.stdout):
             raise RuntimeError(result.stdout[-2000:])

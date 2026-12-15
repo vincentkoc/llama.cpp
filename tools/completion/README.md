@@ -553,6 +553,8 @@ These options help improve the performance and memory usage of the LLaMA models.
 
 -   `--prompt-cache FNAME`: Specify a file to cache the model state after the initial prompt. This can significantly speed up the startup time when you're using longer prompts. The file is created during the first run and is reused and updated in subsequent runs. **Note**: Restoring a cached prompt does not imply restoring the exact state of the session at the point it was saved. So even when specifying a specific seed, you are not guaranteed to get the same sequence of tokens as the original generation.
 
+-   On POSIX, set `LLAMA_PROMPT_CACHE_ATOMIC=1` to keep the old cache usable if a save fails. Completion stages the checkpoint on the same filesystem and replaces the named entry after closing the complete file. This requires a writable parent directory. The new file has mode 0600. A symlink at the cache name is replaced. Other hard links and open readers keep the previous file. This mode does not sync the file or directory for power-loss recovery.
+
 ### Grammars & JSON schemas
 
 -   `--grammar GRAMMAR`, `--grammar-file FILE`: Specify a grammar (defined inline or in a file) to constrain model output to a specific format. For example, you could force the model to output JSON or to speak only in emojis. See the [GBNF guide](../../grammars/README.md) for details on the syntax.

@@ -51,6 +51,7 @@
 #include <io.h>
 #else
 #include <sys/ioctl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
@@ -2350,6 +2351,39 @@ common_batch common_batch_get_one(llama_context * ctx, const llama_tokens & toke
     return common_batch_get_one(ctx, tokens.data(), (int32_t) tokens.size());
 }
 
+bool common_save_prompt_cache(llama_context * ctx, const std::string & path, const llama_tokens & tokens, bool atomic) {
+    if (!atomic) {
+        return llama_state_save_file(ctx, path.c_str(), tokens.data(), tokens.size());
+    }
+
+#if defined(_WIN32)
+    COM_ERR("%s", "atomic prompt cache saves require POSIX\n");
+    return false;
+#else
+    std::string dir = (std::filesystem::path(path).parent_path() / ".llama-cache-XXXXXX").string();
+    std::string staged;
+    staged.reserve(dir.size() + sizeof("/state"));
+    if (!mkdtemp(dir.data())) {
+        COM_ERR("failed to create a temporary directory for %s: %s\n", path.c_str(), strerror(errno));
+        return false;
+    }
+
+    staged.assign(dir).append("/state");
+    bool saved = llama_state_save_file(ctx, staged.c_str(), tokens.data(), tokens.size());
+    if (saved && (chmod(staged.c_str(), 0600) || std::rename(staged.c_str(), path.c_str()))) {
+        COM_ERR("failed to install prompt cache %s: %s\n", path.c_str(), strerror(errno));
+        saved = false;
+    }
+    if (!saved && std::remove(staged.c_str()) && errno != ENOENT) {
+        COM_WRN("failed to remove %s: %s\n", staged.c_str(), strerror(errno));
+    }
+    if (rmdir(dir.c_str())) {
+        COM_WRN("failed to remove %s: %s\n", dir.c_str(), strerror(errno));
+    }
+    return saved;
+#endif
+}
+
 bool common_prompt_batch_decode(
               struct llama_context * ctx,
                 const llama_tokens & all_tokens,
@@ -2358,6 +2392,18 @@ bool common_prompt_batch_decode(
                                int   n_batch,
                   std::string_view   state_path,
                               bool   save_state) {
+    return common_prompt_batch_decode_with_cache(ctx, all_tokens, n_new, n_past, n_batch, state_path, save_state, false);
+}
+
+bool common_prompt_batch_decode_with_cache(
+              struct llama_context * ctx,
+                const llama_tokens & all_tokens,
+                               int   n_new,
+                               int & n_past,
+                               int   n_batch,
+                  std::string_view   state_path,
+                              bool   save_state,
+                              bool   atomic_save) {
     if (n_new == 0) {
         return true;
     }
@@ -2382,7 +2428,7 @@ bool common_prompt_batch_decode(
         }
 
         const std::string path(state_path);
-        if (!llama_state_save_file(ctx, path.c_str(), all_tokens.data(), all_tokens.size())) {
+        if (!common_save_prompt_cache(ctx, path, all_tokens, atomic_save)) {
             return false;
         }
         COM_INF("saved session before last token to %s, n_new = %zu\n", path.c_str(), all_tokens.size());
