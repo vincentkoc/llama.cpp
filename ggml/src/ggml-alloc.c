@@ -209,9 +209,9 @@ static struct buffer_address ggml_dyn_tallocr_alloc(struct ggml_dyn_tallocr * al
     size_t max_avail = 0;
 
     // find the best fitting free block besides the last block, within any chunk
+    size_t best_fit_size = SIZE_MAX;
     for (int c = 0; c < alloc->n_chunks; ++c) {
         struct tallocr_chunk * chunk = alloc->chunks[c];
-        size_t best_fit_size = SIZE_MAX;
         for (int i = 0; i < chunk->n_free_blocks - 1; i++) {
             struct free_block * block = &chunk->free_blocks[i];
             max_avail = MAX(max_avail, block->size);

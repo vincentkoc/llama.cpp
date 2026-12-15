@@ -447,6 +447,28 @@ static void test_view_inplace() {
     GGML_ASSERT(backend.context->allocated_total() <= 24);
 }
 
+static void test_best_fit_across_chunks() {
+    dummy_backend backend = dummy_backend_init(64, 8);
+    auto [ctx, graph, ctx_ptr] = make_context();
+    auto * small  = make_input_with_size(ctx, 8);
+    auto * guard0 = make_input_with_size(ctx, 48);
+    auto * large  = make_input_with_size(ctx, 24);
+    auto * guard1 = make_input_with_size(ctx, 32);
+    ggml_set_output(guard0);
+    ggml_set_output(guard1);
+    for (auto * input : { small, guard0, large, guard1 }) {
+        ggml_build_forward_expand(graph, input);
+    }
+
+    auto * sum = ggml_sum(ctx, ggml_concat(ctx, small, large, 0));
+    auto galloc = allocate_graph(graph, sum, &backend.buffer_type);
+    check_all_allocated(graph);
+    check_no_overlap(graph);
+    check_max_size(ctx);
+    GGML_ASSERT(small->buffer != large->buffer);
+    GGML_ASSERT(sum->buffer == small->buffer && sum->data == small->data);
+}
+
 static void test_reuse_and_free() {
     dummy_backend backend      = dummy_backend_init(40);
     auto [ctx, graph, ctx_ptr] = make_context();
@@ -1113,6 +1135,7 @@ int main() {
     run("test_not_enough_chunks", test_not_enough_chunks);
     run("test_fill_leftover_space", test_fill_leftover_space);
     run("test_view_inplace", test_view_inplace);
+    run("test_best_fit_across_chunks", test_best_fit_across_chunks);
     run("test_reuse_and_free", test_reuse_and_free);
     run("test_merge_free_block(32)", []() { test_merge_free_block(32); });
     run("test_merge_free_block(SIZE_MAX)", []() { test_merge_free_block(SIZE_MAX); });
