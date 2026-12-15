@@ -1,4 +1,4 @@
-"""Exercise final prompt-cache saves using an existing session and a child file-size limit."""
+"""Exercise prompt-cache reuse, extension and final save failures."""
 import resource
 import shutil
 import signal
@@ -18,17 +18,30 @@ def main(binary, model):
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "session.bin"
         failed = Path(tmp) / "limited.bin"
-        cmd = [binary, "-m", model, "-p", "Once upon a time", "-n", "3", "-ngl", "0",
+        cmd = [binary, "-m", model, "-n", "3", "-ngl", "0",
                "-c", "128", "-t", "1", "--no-warmup", "--temp", "0", "--prompt-cache"]
 
-        def run(cache, *args, limited=False):
-            return subprocess.run([*cmd, str(cache), *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+        def run(cache, *args, limited=False, prompt="Once upon a time"):
+            return subprocess.run([*cmd, str(cache), "-p", prompt, *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                   stderr=subprocess.STDOUT, preexec_fn=limit_file_size if limited else None, timeout=60)
 
         initial = run(path)
         if initial.returncode or path.stat().st_size == 0:
             raise RuntimeError(initial.stdout[-2000:])
         shutil.copyfile(path, failed)
+        longer = "Once upon a time there was a fox"
+        extended = Path(tmp) / "extended.bin"
+        shutil.copyfile(path, extended)
+        readonly = run(extended, "--prompt-cache-ro", prompt=longer)
+        if readonly.returncode or extended.read_bytes() != path.read_bytes():
+            raise RuntimeError(readonly.stdout[-2000:])
+        update = run(extended, prompt=longer)
+        if update.returncode:
+            raise RuntimeError(update.stdout[-2000:])
+        restored = run(extended, "--prompt-cache-ro", prompt=longer)
+        if restored.returncode or b"session file has exact match for prompt!" not in restored.stdout:
+            raise RuntimeError(restored.stdout[-2000:])
+
         saved = run(path, "--prompt-cache-all")
         if saved.returncode or b"saved final session" not in saved.stdout:
             raise RuntimeError(saved.stdout[-2000:])

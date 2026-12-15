@@ -350,7 +350,6 @@ int llama_completion(int argc, char ** argv) {
                 return 1;
             }
 
-            session_do_save = false;
             LOG_INF("%s: replayed last token from session\n", __func__);
         }
     }
