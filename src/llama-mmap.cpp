@@ -262,6 +262,15 @@ struct llama_file::impl {
         }
     }
 
+    void read_buffered(void * ptr, size_t len) {
+        if (len > 0 && std::fread(ptr, 1, len, fp) != len) {
+            if (ferror(fp)) {
+                throw std::runtime_error(format("read error: %s", strerror(errno)));
+            }
+            throw std::runtime_error("unexpectedly reached end of file");
+        }
+    }
+
     void read_raw_unsafe(void * ptr, size_t len) {
         if (len == 0) {
             return;
@@ -271,13 +280,7 @@ struct llama_file::impl {
             const size_t curr_off = tell();
             const size_t to_read = std::min(len, size - curr_off);
 
-            std::size_t ret = std::fread(ptr, to_read, 1, fp);
-            if (ferror(fp)) {
-                throw std::runtime_error(format("read error: %s", strerror(errno)));
-            }
-            if (to_read > 0 && ret != 1) {
-                throw std::runtime_error("unexpectedly reached end of file");
-            }
+            read_buffered(ptr, to_read);
         } else {
             size_t bytes_read = 0;
             while (bytes_read < len) {
@@ -355,7 +358,16 @@ struct llama_file::impl {
     }
 
     void read_raw(void * ptr, size_t len) {
-        if (has_direct_io()) {
+        if (len == 0) {
+            return;
+        }
+        const size_t offset = tell();
+        if (offset > size || len > size - offset) {
+            throw std::runtime_error("unexpectedly reached end of file");
+        }
+        if (fd == -1) {
+            read_buffered(ptr, len);
+        } else if (has_direct_io()) {
             read_aligned_chunk(ptr, len);
         } else {
             read_raw_unsafe(ptr, len);
