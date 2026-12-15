@@ -16,6 +16,7 @@
 #include <cstring>
 #include <cstdlib>
 #include <forward_list>
+#include <initializer_list>
 #include <limits>
 #include <map>
 #include <queue>
@@ -2168,6 +2169,7 @@ struct llama_vocab::impl {
 
     ~impl() = default;
 
+    void find_fim_eog(llama_token & id, std::initializer_list<const char *> aliases);
     void load(llama_model_loader & ml, const LLM_KV & kv);
 
     enum llama_vocab_type get_type() const;
@@ -2236,6 +2238,28 @@ struct llama_vocab::impl {
 private:
     const llama_vocab & vocab;
 };
+
+void llama_vocab::impl::find_fim_eog(llama_token & id, std::initializer_list<const char *> aliases) {
+    if (id != LLAMA_TOKEN_NULL) {
+        return;
+    }
+
+    // Prefer the earliest vocabulary entry when several aliases match.
+    for (const char * alias : aliases) {
+        const auto it = token_to_id.find(alias);
+        if (it != token_to_id.end() && (id == LLAMA_TOKEN_NULL || it->second < id)) {
+            id = it->second;
+        }
+    }
+    if (id != LLAMA_TOKEN_NULL) {
+        auto & token = id_to_token[id];
+        if ((token.attr & LLAMA_TOKEN_ATTR_CONTROL) == 0) {
+            LLAMA_LOG_WARN("%s: control-looking token: %6d '%s' was not control-type; this is probably a bug in the model. its type will be overridden\n",
+                    __func__, id, token.text.c_str());
+            token.attr = (llama_token_attr) (token.attr | LLAMA_TOKEN_ATTR_CONTROL);
+        }
+    }
+}
 
 void llama_vocab::impl::load(llama_model_loader & ml, const LLM_KV & kv) {
     struct gguf_context * ctx = ml.metadata;
@@ -3167,58 +3191,18 @@ void llama_vocab::impl::load(llama_model_loader & ml, const LLM_KV & kv) {
                     }
                 }
             }
-
-            // find FIM_PAD token: "<|fim_pad|>", "<fim-pad>", "<PAD>", etc.
-            if (special_fim_pad_id == LLAMA_TOKEN_NULL) {
-                if (false
-                        || t.first == "<|fim_pad|>" // Qwen
-                        || t.first == "<fim-pad>"
-                        || t.first == "<fim_pad>"   // Granite
-                        || t.first == "<PAD>"
-                        || t.first == "[PAD]" // Kimi-K2
-                        ) {
-                    special_fim_pad_id = t.second;
-                    if ((attr & LLAMA_TOKEN_ATTR_CONTROL) == 0) {
-                        LLAMA_LOG_WARN("%s: control-looking token: %6d '%s' was not control-type; this is probably a bug in the model. its type will be overridden\n",
-                                __func__, t.second, t.first.c_str());
-                        attr = (llama_token_attr) (attr | LLAMA_TOKEN_ATTR_CONTROL);
-                    }
-                }
-            }
-
-            // find FIM_REP token: "<|fim_repo|>", "<fim-repo>", "<REP>", etc.
-            if (special_fim_rep_id == LLAMA_TOKEN_NULL) {
-                if (false
-                        || t.first == "<|fim_repo|>"  // Qwen
-                        || t.first == "<|repo_name|>"
-                        || t.first == "<fim-repo>"
-                        || t.first == "<REPO>"
-                        || t.first == "<reponame>"    // Granite
-                        ) {
-                    special_fim_rep_id = t.second;
-                    if ((attr & LLAMA_TOKEN_ATTR_CONTROL) == 0) {
-                        LLAMA_LOG_WARN("%s: control-looking token: %6d '%s' was not control-type; this is probably a bug in the model. its type will be overridden\n",
-                                __func__, t.second, t.first.c_str());
-                        attr = (llama_token_attr) (attr | LLAMA_TOKEN_ATTR_CONTROL);
-                    }
-                }
-            }
-
-            // find FIM_SEP token: "<|file_sep|>"
-            if (special_fim_sep_id == LLAMA_TOKEN_NULL) {
-                if (false
-                        || t.first == "<|file_sep|>" // Qwen
-                        || t.first == "<|plamo:file_separator|>" // PLaMo-2/3
-                        ) {
-                    special_fim_sep_id = t.second;
-                    if ((attr & LLAMA_TOKEN_ATTR_CONTROL) == 0) {
-                        LLAMA_LOG_WARN("%s: control-looking token: %6d '%s' was not control-type; this is probably a bug in the model. its type will be overridden\n",
-                                __func__, t.second, t.first.c_str());
-                        attr = (llama_token_attr) (attr | LLAMA_TOKEN_ATTR_CONTROL);
-                    }
-                }
-            }
         }
+
+        find_fim_eog(special_fim_pad_id, {
+            "<|fim_pad|>", // Qwen
+            "<fim-pad>", "<fim_pad>", // Granite uses <fim_pad>
+            "<PAD>", "[PAD]", // Kimi-K2 uses [PAD]
+        });
+        find_fim_eog(special_fim_rep_id, {
+            "<|fim_repo|>", // Qwen
+            "<|repo_name|>", "<fim-repo>", "<REPO>", "<reponame>", // Granite uses <reponame>
+        });
+        find_fim_eog(special_fim_sep_id, {"<|file_sep|>", "<|plamo:file_separator|>"}); // Qwen and PLaMo-2/3
 
         // auto-detect unused tokens: e.g. control tokens with the word "unused"
         // ideally, these tokens should be marked as unused during conversion
