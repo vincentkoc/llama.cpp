@@ -1016,6 +1016,9 @@ llama_dsv4_comp_state::llama_dsv4_comp_state(
 }
 
 void llama_dsv4_comp_state::clear(llama_seq_id seq_id, bool data) {
+    if (seq_id < 0) {
+        sc_info = {};
+    }
     if (!data) {
         return;
     }

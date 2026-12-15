@@ -380,6 +380,125 @@ struct case_state_roundtrip : ctx_test {
     }
 };
 
+struct case_shift_checkpoint : ctx_test {
+    const char * name() const override { return "shift_checkpoint"; }
+    const char * description() const override { return "a checkpoint preserves pending KV shifts"; }
+
+    case_result run(model_run & mr) const override {
+        const llama_pos n = std::min<size_t>(16, mr.tokens.size());
+        CTX_REQUIRE(n > 0, "empty prompt");
+        std::vector<float> expected;
+        enum checkpoint { direct, sequence, full };
+        for (auto mode : { direct, sequence, full }) {
+            auto ctx = mr.ctx();
+            CTX_REQUIRE(ctx, "failed to create context");
+            auto mem = llama_get_memory(ctx.get());
+            if (!mem || !llama_memory_can_shift(mem)) {
+                return case_result::skip("memory does not support KV shifts");
+            }
+            CTX_REQUIRE(decode_seq(ctx.get(), mr.tokens, 0, n, 0, true), "failed to decode prefix");
+            llama_memory_seq_add(mem, 0, n/2, -1, 3);
+            if (mode != direct) {
+                const bool seq = mode == sequence;
+                std::vector<uint8_t> state(seq ? llama_state_seq_get_size(ctx.get(), 0) : llama_state_get_size(ctx.get()));
+                const size_t written = seq ? llama_state_seq_get_data(ctx.get(), state.data(), state.size(), 0)
+                                           : llama_state_get_data(ctx.get(), state.data(), state.size());
+                CTX_REQUIRE(written > 0 && written == state.size(), "failed to save state");
+                ctx.reset();
+                ctx = mr.ctx();
+                CTX_REQUIRE(ctx, "failed to create restore context");
+                const size_t read = seq ? llama_state_seq_set_data(ctx.get(), state.data(), state.size(), 0)
+                                        : llama_state_set_data(ctx.get(), state.data(), state.size());
+                CTX_REQUIRE(read == written, "failed to restore state");
+            }
+            CTX_REQUIRE(decode_one(ctx.get(), mr.tokens.back(), n + 3, 0), "failed to continue");
+            std::vector<float> logits;
+            CTX_REQUIRE(get_current_logits(ctx.get(), logits), "missing logits");
+            if (mode == direct) {
+                expected = std::move(logits);
+            } else {
+                const auto diff = compare_logits(expected.data(), logits.data(), logits.size());
+                CTX_REQUIRE(diff.nmse() <= NMSE_THRESHOLD, "checkpoint changed the logits: nmse " + std::to_string(diff.nmse()));
+            }
+        }
+        return case_result::pass();
+    }
+};
+
+struct case_checkpoint_abort : ctx_test {
+    const char * name() const override { return "checkpoint_abort"; }
+    const char * description() const override { return "an interrupted K-shift cannot be applied twice"; }
+
+    case_result run(model_run & mr) const override {
+        auto ctx = mr.ctx();
+        CTX_REQUIRE(ctx, "failed to create context");
+        auto * mem = llama_get_memory(ctx.get());
+        if (!mem || !llama_memory_can_shift(mem)) {
+            return case_result::skip("memory does not support KV shifts");
+        }
+        CTX_REQUIRE(decode_one(ctx.get(), mr.tokens.front(), 0, 0), "failed to decode prefix");
+        std::vector<uint8_t> good(llama_state_get_size(ctx.get()));
+        CTX_REQUIRE(!good.empty() && llama_state_get_data(ctx.get(), good.data(), good.size()) == good.size(), "failed to save baseline");
+        llama_memory_seq_add(mem, 0, 0, -1, 1);
+        int calls = 0;
+        llama_set_abort_callback(ctx.get(), [](void * ptr) { return ++*static_cast<int *>(ptr) == 2; }, &calls);
+        std::vector<uint8_t> bytes(llama_state_get_size(ctx.get()));
+        size_t written = llama_state_get_data(ctx.get(), bytes.data(), bytes.size());
+        llama_set_abort_callback(ctx.get(), nullptr, nullptr);
+        if (calls < 2) {
+            return case_result::skip("backend did not reach the CPU abort point");
+        }
+        CTX_REQUIRE(written == 0, "saved an interrupted shift");
+        CTX_REQUIRE(llama_state_get_data(ctx.get(), bytes.data(), bytes.size()) == 0, "retried an interrupted shift");
+        CTX_REQUIRE(!decode_one(ctx.get(), mr.tokens.back(), 2, 0), "used a partially shifted cache");
+        CTX_REQUIRE(llama_state_set_data(ctx.get(), good.data(), good.size()) == good.size(), "failed to restore baseline");
+        CTX_REQUIRE(decode_one(ctx.get(), mr.tokens.back(), 1, 0), "failed to continue after restoring the cache");
+        return case_result::pass();
+    }
+};
+
+struct case_checkpoint_copy : ctx_test {
+    const char * name() const override { return "checkpoint_copy"; }
+    const char * description() const override { return "a pending stream copy cannot overwrite restored state"; }
+
+    case_result run(model_run & mr) const override {
+        ctx_opts opts;
+        opts.n_seq_max = 2;
+        opts.kv_unified = 0;
+        auto ctx = mr.ctx(opts);
+        CTX_REQUIRE(ctx, "failed to create context");
+        auto * mem = llama_get_memory(ctx.get());
+        if (!mem) {
+            return case_result::skip("model has no memory");
+        }
+        const int n_vocab = llama_vocab_n_tokens(llama_model_get_vocab(mr.model));
+        const llama_pos n = 16;
+        CTX_REQUIRE(decode_gen(ctx.get(), n_vocab, 0, 0, n), "failed to decode source");
+        CTX_REQUIRE(decode_gen(ctx.get(), n_vocab, 1, 0, n), "failed to decode destination");
+        std::vector<uint8_t> seq;
+        CTX_REQUIRE(get_seq_state(ctx.get(), 1, 0, seq), "failed to save sequence");
+        std::vector<uint8_t> full(llama_state_get_size(ctx.get()));
+        CTX_REQUIRE(!full.empty() && llama_state_get_data(ctx.get(), full.data(), full.size()) == full.size(), "failed to save full state");
+        std::vector<float> expected;
+        CTX_REQUIRE(decode_one(ctx.get(), mr.tokens.front(), n, 1) && get_current_logits(ctx.get(), expected), "failed to continue destination");
+        for (bool whole : {false, true}) {
+            CTX_REQUIRE(seq_rm(ctx.get(), 1), "failed to remove destination");
+            llama_memory_seq_cp(mem, 0, 1, -1, -1);
+            if (whole) {
+                CTX_REQUIRE(llama_state_set_data(ctx.get(), full.data(), full.size()) == full.size(), "failed to restore full state");
+                std::vector<uint8_t> saved(llama_state_get_size(ctx.get()));
+                CTX_REQUIRE(llama_state_get_data(ctx.get(), saved.data(), saved.size()) == saved.size() && saved == full, "pending copy changed restored stream data");
+            } else {
+                CTX_REQUIRE(set_seq_state(ctx.get(), 1, 0, seq), "failed to restore sequence");
+            }
+            std::vector<float> actual;
+            CTX_REQUIRE(decode_one(ctx.get(), mr.tokens.front(), n, 1) && get_current_logits(ctx.get(), actual), "failed to continue restored destination");
+            CTX_REQUIRE(compare_logits(expected.data(), actual.data(), actual.size()).nmse() <= NMSE_THRESHOLD, "pending copy changed restored logits");
+        }
+        return case_result::pass();
+    }
+};
+
 // the partial state holds what seq_rm cannot roll back: recurrent states and SWA windows
 struct case_state_partial_size : ctx_test {
     const char * name() const override { return "ps"; }
@@ -871,6 +990,9 @@ std::vector<ctx_test_ptr> make_kv_cases() {
     cases.push_back(std::make_unique<case_seq_cp_scatter>(false));
     cases.push_back(std::make_unique<case_seq_cp_scatter>(true));
     cases.push_back(std::make_unique<case_state_roundtrip>());
+    cases.push_back(std::make_unique<case_shift_checkpoint>());
+    cases.push_back(std::make_unique<case_checkpoint_abort>());
+    cases.push_back(std::make_unique<case_checkpoint_copy>());
     cases.push_back(std::make_unique<case_state_partial_size>());
     cases.push_back(std::make_unique<case_state_restore_failure>());
     cases.push_back(std::make_unique<case_state_rotation>());

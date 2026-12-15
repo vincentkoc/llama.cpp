@@ -325,6 +325,7 @@ private:
 
     // pending stream copies that will be applied during the next update
     stream_copy_info sc_info;
+    bool shift_failed = false;
 
     std::vector<kv_layer> layers;
 

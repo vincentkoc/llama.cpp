@@ -1022,11 +1022,12 @@ llama_memory_t llama_context::get_memory() const {
     return memory.get();
 }
 
-bool llama_context::memory_update(bool optimize) {
+llama_memory_status llama_context::memory_update(bool optimize) {
     if (!memory) {
-        return false;
+        return LLAMA_MEMORY_STATUS_NO_UPDATE;
     }
 
+    auto status = LLAMA_MEMORY_STATUS_SUCCESS;
     {
         const auto mctx = memory->init_update(this, optimize);
         switch (mctx->get_status()) {
@@ -1037,13 +1038,13 @@ bool llama_context::memory_update(bool optimize) {
             case LLAMA_MEMORY_STATUS_NO_UPDATE:
                 {
                     // no updates need to be performed
-                    return false;
+                    return LLAMA_MEMORY_STATUS_NO_UPDATE;
                 }
             case LLAMA_MEMORY_STATUS_FAILED_PREPARE:
             case LLAMA_MEMORY_STATUS_FAILED_COMPUTE:
                 {
                     LLAMA_LOG_ERROR("%s: failed to prepare memory update\n", __func__);
-                    return false;
+                    return mctx->get_status();
                 }
         }
 
@@ -1058,6 +1059,7 @@ bool llama_context::memory_update(bool optimize) {
 
         if (!mctx->apply()) {
             LLAMA_LOG_ERROR("%s: failed to apply memory update\n", __func__);
+            status = LLAMA_MEMORY_STATUS_FAILED_COMPUTE;
         }
     }
 
@@ -1079,7 +1081,7 @@ bool llama_context::memory_update(bool optimize) {
         }
     }
 
-    return true;
+    return status;
 }
 
 enum llama_pooling_type llama_context::pooling_type() const {
@@ -2102,7 +2104,9 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
     bool did_optimize = false;
 
     // handle any pending shifts/copies
-    memory_update(false);
+    if (llama_memory_status_is_fail(memory_update(false))) {
+        return -2;
+    }
 
     llama_memory_context_ptr mctx;
 
@@ -2127,7 +2131,7 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
                     if (!did_optimize) {
                         did_optimize = true;
 
-                        if (memory_update(true)) {
+                        if (memory_update(true) == LLAMA_MEMORY_STATUS_SUCCESS) {
                             LLAMA_LOG_DEBUG("%s: retrying batch size %d after cache optimization\n", __func__, balloc->get_n_tokens());
 
                             continue;
@@ -3647,6 +3651,7 @@ size_t llama_context::state_get_size() {
 size_t llama_context::state_get_data(uint8_t * dst, size_t size) {
     llama_io_write_host io(dst, size);
     try {
+        state_update_memory();
         return state_write_data(io);
     } catch (const std::exception & err) {
         LLAMA_LOG_ERROR("%s: error saving state: %s\n", __func__, err.what());
@@ -3681,14 +3686,14 @@ size_t llama_context::state_seq_get_size(llama_seq_id seq_id, llama_state_seq_fl
 }
 
 size_t llama_context::state_seq_get_data(llama_seq_id seq_id, uint8_t * dst, size_t size, llama_state_seq_flags flags) {
-    std::unique_ptr<llama_io_write_i> io;
-    if (flags & LLAMA_STATE_SEQ_FLAGS_ON_DEVICE) {
-        io = std::make_unique<llama_io_write_device>(dst, size, mem_storage[seq_id]);
-    } else {
-        io = std::make_unique<llama_io_write_host>(dst, size);
-    }
-
     try {
+        state_update_memory();
+        std::unique_ptr<llama_io_write_i> io;
+        if (flags & LLAMA_STATE_SEQ_FLAGS_ON_DEVICE) {
+            io = std::make_unique<llama_io_write_device>(dst, size, mem_storage[seq_id]);
+        } else {
+            io = std::make_unique<llama_io_write_host>(dst, size);
+        }
         io->write(&io_magic, sizeof(io_magic));
         io->write(&seq_id, sizeof(seq_id));
 
@@ -3783,6 +3788,7 @@ bool llama_context::state_load_file(const char * filepath, llama_token * tokens_
 }
 
 bool llama_context::state_save_file(const char * filepath, const llama_token * tokens, size_t n_token_count) {
+    state_update_memory();
     llama_file file(filepath, "wb");
 
     file.write_u32(LLAMA_SESSION_MAGIC);
@@ -3855,6 +3861,7 @@ size_t llama_context::state_seq_load_file(llama_seq_id seq_id, const char * file
 }
 
 size_t llama_context::state_seq_save_file(llama_seq_id seq_id, const char * filepath, const llama_token * tokens, size_t n_token_count) {
+    state_update_memory();
     llama_file file(filepath, "wb");
 
     file.write_u32(LLAMA_STATE_SEQ_MAGIC);
@@ -3873,6 +3880,17 @@ size_t llama_context::state_seq_save_file(llama_seq_id seq_id, const char * file
     file.close_write();
 
     return res;
+}
+
+void llama_context::state_update_memory() {
+    // The state format stores the cell positions and KV data without pending shifts or stream copies.
+    const auto status = memory_update(false);
+    if (llama_memory_status_is_fail(status)) {
+        throw std::runtime_error("failed to update memory for state transfer");
+    }
+    if (status == LLAMA_MEMORY_STATUS_SUCCESS) {
+        synchronize();
+    }
 }
 
 size_t llama_context::state_write_data(llama_io_write_i & io) {
@@ -3930,6 +3948,7 @@ size_t llama_context::state_seq_write_data(llama_io_write_i & io, llama_seq_id s
 }
 
 size_t llama_context::state_seq_read_data(llama_io_read_i & io, llama_seq_id seq_id, llama_state_seq_flags flags) {
+    state_update_memory();
     if (memory) {
         memory->state_read(io, seq_id, flags);
     }

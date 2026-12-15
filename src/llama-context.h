@@ -76,8 +76,7 @@ struct llama_context {
 
     llama_memory_t get_memory() const;
 
-    // return true if the memory was updated
-    bool memory_update(bool optimize);
+    llama_memory_status memory_update(bool optimize);
 
     enum llama_pooling_type pooling_type() const;
 
@@ -298,6 +297,7 @@ private:
     void resolve_fused_ops(const llama_memory_context_i * mctx, uint32_t n_seqs);
 
     // TODO: read/write lora adapters and cvec
+    void state_update_memory();
     size_t state_write_data(llama_io_write_i & io);
     size_t state_read_data (llama_io_read_i  & io);
 
