@@ -92,6 +92,32 @@ static void test_dist_singleton_rng() {
     llama_sampler_free(control);
 }
 
+static void test_mirostat_clone() {
+    const std::vector<float> logits = { std::log(0.4f), std::log(0.3f), std::log(0.2f), std::log(0.1f) };
+    for (bool v2 : { false, true }) {
+        auto make_sampler = [v2](uint32_t seed) {
+            return v2 ? llama_sampler_init_mirostat_v2(seed, 2.0f, 0.1f)
+                      : llama_sampler_init_mirostat(4, seed, 2.0f, 0.1f, 4);
+        };
+        llama_sampler * original = make_sampler(LLAMA_DEFAULT_SEED);
+        llama_sampler * copied   = make_sampler(42);
+        sample_dist(original, logits);
+        llama_sampler * cloned = llama_sampler_clone(original);
+        llama_sampler_copy(original, copied);
+
+        GGML_ASSERT(llama_sampler_get_seed(cloned) == llama_sampler_get_seed(original));
+        GGML_ASSERT(llama_sampler_get_seed(copied) == llama_sampler_get_seed(original));
+        for (int i = 0; i < 8; ++i) {
+            const llama_token token = sample_dist(original, logits);
+            GGML_ASSERT(sample_dist(cloned, logits) == token);
+            GGML_ASSERT(sample_dist(copied, logits) == token);
+        }
+        llama_sampler_free(copied);
+        llama_sampler_free(cloned);
+        llama_sampler_free(original);
+    }
+}
+
 static void test_adaptive_p_clone() {
     const std::vector<float> logits = { std::log(0.6f), std::log(0.3f), std::log(0.1f) };
     for (bool pending : { false, true }) {
@@ -385,6 +411,7 @@ int main(void) {
 
     test_top_k_extreme_logits();
     test_dist_singleton_rng();
+    test_mirostat_clone();
     test_adaptive_p_clone();
 
     test_temp({0.1f, 0.2f, 0.3f, 0.4f}, {0.1f, 0.2f, 0.3f, 0.4f}, 1.0f);

@@ -2502,17 +2502,7 @@ static void llama_sampler_mirostat_apply(struct llama_sampler * smpl, llama_toke
 
 static struct llama_sampler * llama_sampler_mirostat_clone(const struct llama_sampler * smpl) {
     const auto * ctx = (const llama_sampler_mirostat *) smpl->ctx;
-    auto * result = llama_sampler_init_mirostat(ctx->n_vocab, ctx->seed, ctx->tau, ctx->eta, ctx->m);
-
-    // copy the state
-    {
-        auto * result_ctx = (llama_sampler_mirostat *) result->ctx;
-
-        result_ctx->mu  = ctx->mu;
-        result_ctx->rng = ctx->rng;
-    }
-
-    return result;
+    return llama_sampler_init(smpl->iface, new llama_sampler_mirostat(*ctx));
 }
 
 static void llama_sampler_mirostat_reset(struct llama_sampler * smpl) {
@@ -2614,18 +2604,7 @@ static void llama_sampler_mirostat_v2_reset(struct llama_sampler * smpl) {
 
 static struct llama_sampler * llama_sampler_mirostat_v2_clone(const struct llama_sampler * smpl) {
     const auto * ctx = (const llama_sampler_mirostat_v2 *) smpl->ctx;
-
-    auto * result = llama_sampler_init_mirostat_v2(ctx->seed, ctx->tau, ctx->eta);
-
-    // copy the state
-    {
-        auto * result_ctx = (llama_sampler_mirostat_v2 *) result->ctx;
-
-        result_ctx->mu  = ctx->mu;
-        result_ctx->rng = ctx->rng;
-    }
-
-    return result;
+    return llama_sampler_init(smpl->iface, new llama_sampler_mirostat_v2(*ctx));
 }
 
 static void llama_sampler_mirostat_v2_free(struct llama_sampler * smpl) {
