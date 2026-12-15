@@ -66,6 +66,20 @@ int main(int argc, char *argv[]) {
     t.test("expressions", test_expressions);
     t.test("set statement", test_set_statement);
     t.test("filters", test_filters);
+    t.test("integer float conversion at int64 limits", [](testing & t) {
+        const auto largest = jinja::mk_val<jinja::value_int>(INT64_MAX);
+        t.assert_true("largest integer stays exact", largest->as_int() == INT64_MAX);
+        t.assert_true("rounded float is not exact", largest->as_float() == INFINITY);
+        t.assert_true("exact neighbor is finite", jinja::mk_val<jinja::value_int>(INT64_MAX - 1023)->as_float() == 0x1.fffffffffffffp62);
+        t.assert_true("positive float overflow", jinja::mk_val<jinja::value_float>(0x1p63)->as_int() == INT64_MAX);
+        t.assert_true("negative float overflow", jinja::mk_val<jinja::value_float>(-0x1.0000000000001p63)->as_int() == INT64_MIN);
+        t.assert_true("infinity keeps its default", jinja::mk_val<jinja::value_float>(INFINITY)->as_int() == 0);
+        t.assert_true("fraction truncates", jinja::mk_val<jinja::value_float>(-1.75)->as_int() == -1);
+        t.assert_true("smallest integer is exact", jinja::mk_val<jinja::value_int>(INT64_MIN)->as_float() == -0x1p63);
+    });
+    if (!g_python_mode) {
+        test_template(t, "float to fixed-width integer at the upper limit", "{{ x|int }}", {{"x", 0x1p63}}, "9223372036854775807");
+    }
     t.test("literals", test_literals);
     t.test("hexadecimal escapes", test_hexadecimal_escapes);
     t.test("comments", test_comments);

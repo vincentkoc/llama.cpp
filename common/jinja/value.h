@@ -218,7 +218,7 @@ struct value_int_t : public value_t {
     value_int_t(int64_t v) {
         val_int = v;
         val_flt = static_cast<double>(v);
-        if (static_cast<int64_t>(val_flt) != v) {
+        if (val_flt >= 0x1p63 || static_cast<int64_t>(val_flt) != v) {
             val_flt = v < 0 ? -INFINITY : INFINITY;
         }
     }
@@ -252,7 +252,15 @@ struct value_float_t : public value_t {
     value val;
     value_float_t(double v) {
         val_flt = v;
-        val_int = std::isfinite(v) ? static_cast<int64_t>(v) : 0;
+        if (!std::isfinite(v)) {
+            val_int = 0;
+        } else if (v >= 0x1p63) {
+            val_int = INT64_MAX;
+        } else if (v < -0x1p63) {
+            val_int = INT64_MIN;
+        } else {
+            val_int = static_cast<int64_t>(v);
+        }
         val = mk_val<value_int>(val_int);
     }
     virtual std::string type() const override { return "Float"; }
