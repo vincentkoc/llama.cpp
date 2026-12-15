@@ -119,6 +119,22 @@ static void test_mirostat_clone() {
     }
 }
 
+static void test_adaptive_p_order() {
+    for (float target : { -1.0f, 0.15f }) {
+        llama_token_data tokens[] = {
+            { 0, std::log(0.8f), 0.0f }, { 1, std::log(0.15f), 0.0f }, { 2, std::log(0.05f), 0.0f },
+        };
+        llama_token_data_array cur = { tokens, 3, -1, true };
+        llama_sampler * adaptive = llama_sampler_init_adaptive_p(target, 0.9f, 42);
+        llama_sampler * top_k = llama_sampler_init_top_k(1);
+        llama_sampler_apply(adaptive, &cur);
+        llama_sampler_apply(top_k, &cur);
+        GGML_ASSERT(cur.size == 1 && cur.data[0].id == (target < 0.0f ? 0 : 1));
+        llama_sampler_free(top_k);
+        llama_sampler_free(adaptive);
+    }
+}
+
 static void test_adaptive_p_seed() {
     llama_sampler * chain = llama_sampler_chain_init(llama_sampler_chain_default_params());
     llama_sampler_chain_add(chain, llama_sampler_init_dist(7));
@@ -443,6 +459,7 @@ int main(void) {
     test_mirostat_clone();
     test_adaptive_p_clone();
     test_adaptive_p_seed();
+    test_adaptive_p_order();
 
     test_temp({0.1f, 0.2f, 0.3f, 0.4f}, {0.1f, 0.2f, 0.3f, 0.4f}, 1.0f);
     test_temp({0.1f, 0.2f, 0.3f, 0.4f}, {0.0f, 0.0f, 0.0f, 1.0f}, 0.0f);

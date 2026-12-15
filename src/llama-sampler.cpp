@@ -3798,6 +3798,7 @@ static void llama_sampler_adaptive_p_apply(struct llama_sampler * smpl, llama_to
     }
 
     // softmax and sample from the transformed distribution
+    cur_p->sorted = false;
     llama_sampler_softmax_impl(cur_p, false);
     const int idx   = llama_sample_dist(cur_p, ctx->rng);
     cur_p->selected = idx;
