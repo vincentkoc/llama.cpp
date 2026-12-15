@@ -123,6 +123,21 @@ static llama_tests read_tests(const std::string & fname_inp, const std::string &
     return tests;
 }
 
+static void test_detokenize_capacity(const llama_vocab * vocab) {
+    static const char input[] = "a \xc3\xa9\0 !  ' s  're 've  '  .";
+    const auto tokens = common_tokenize(vocab, std::string(input, sizeof(input) - 1), false);
+    const auto expected = common_detokenize(vocab, tokens, false);
+    const int32_t size = (int32_t) expected.size();
+    for (int32_t capacity = 0; capacity <= size + 1; ++capacity) {
+        std::string output(capacity + 1, '#');
+        const int32_t actual = llama_detokenize(vocab, tokens.data(), (int32_t) tokens.size(),
+                capacity ? output.data() : nullptr, capacity, false, false);
+        GGML_ASSERT(actual == (capacity < size ? -size : size));
+        GGML_ASSERT(capacity < size || output.compare(0, size, expected) == 0);
+        GGML_ASSERT(output[capacity] == '#');
+    }
+}
+
 int main(int argc, char **argv) {
     if (argc < 2) {
         fprintf(stderr, "Usage: %s vocab-file [text-file] [--check-decode]\n", argv[0]);
@@ -182,6 +197,8 @@ int main(int argc, char **argv) {
 #endif
 
     bool success = true;
+
+    test_detokenize_capacity(llama_model_get_vocab(model));
 
     const auto k_tests = [&]() -> llama_tests {
         if (!fname_text.empty()) {

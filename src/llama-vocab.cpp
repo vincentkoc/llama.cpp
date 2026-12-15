@@ -4207,6 +4207,34 @@ const std::string & llama_vocab::impl::token_to_piece(llama_token token) const {
     return cache_token_to_piece.at(token);
 }
 
+// Look ahead across token boundaries without storing the whole detokenized text.
+template <typename Next>
+struct llama_detokenize_reader {
+    Next next;
+    int buffer[3] = {};
+    int size = 0;
+
+    int peek(int i) {
+        assert(i >= 0 && i < 3);
+        while (size <= i) {
+            buffer[size++] = next();
+        }
+        return buffer[i];
+    }
+
+    int take() {
+        if (size == 0) {
+            return next();
+        }
+        const int first = buffer[0];
+        for (int i = 1; i < size; ++i) {
+            buffer[i - 1] = buffer[i];
+        }
+        --size;
+        return first;
+    }
+};
+
 int32_t llama_vocab::impl::detokenize(
                const llama_token * tokens,
                          int32_t   n_tokens,
@@ -4219,9 +4247,6 @@ int32_t llama_vocab::impl::detokenize(
     }
 
     GGML_ASSERT(tokenizer && "Tokenizer not initialized. Call llama_vocab::init_tokenizer() first.");
-
-    int32_t avail = text_len_max;
-    int32_t total = 0;
 
     // remove the leading space
     bool remove_space = add_space_prefix;
@@ -4244,86 +4269,89 @@ int32_t llama_vocab::impl::detokenize(
     // TODO: honor metaspace_prepend_scheme for the other vocab types
     bool remove_first_space = type == LLAMA_VOCAB_TYPE_BPE && metaspace_prepend_scheme == LLAMA_METASPACE_PREPEND_SCHEME_FIRST;
 
-    for (int32_t i = 0; i < n_tokens; ++i) {
-        GGML_ASSERT(avail >= 0);
-        int32_t n_chars = token_to_piece(tokens[i], text, avail, remove_space || remove_first_space, unparse_special);
-        remove_space = false;
-        if (unparse_special || !(token_get_attr(tokens[i]) & (LLAMA_TOKEN_ATTR_UNKNOWN | LLAMA_TOKEN_ATTR_CONTROL))) {
+    auto next_piece = [&](std::string_view & piece) {
+        while (n_tokens > 0) {
+            const llama_token id = *tokens++;
+            --n_tokens;
+            const bool strip = remove_space || remove_first_space;
+            remove_space = false;
+            if (!unparse_special && (token_get_attr(id) & (LLAMA_TOKEN_ATTR_UNKNOWN | LLAMA_TOKEN_ATTR_CONTROL))) {
+                continue;
+            }
             remove_first_space = false;
+            piece = token_to_piece(id);
+            if (strip && !piece.empty() && piece.front() == ' ') {
+                piece.remove_prefix(1);
+            }
+            if (!piece.empty()) {
+                return true;
+            }
         }
-        if (n_chars < 0) {
-            avail = 0;
-            total -= n_chars;
-        } else if (n_chars > 0) {
-            avail -= n_chars;
-            text  += n_chars;
-            total += n_chars;
+        return false;
+    };
+
+    int64_t total = 0;
+    std::string_view piece;
+    if (!clean_spaces) {
+        while (next_piece(piece)) {
+            total += piece.size();
+            if (total <= text_len_max) {
+                memcpy(text, piece.data(), piece.size());
+                text += piece.size();
+            }
+        }
+    } else {
+        auto next_byte = [&]() -> int {
+            if (piece.empty() && !next_piece(piece)) {
+                return -1;
+            }
+            const unsigned char c = piece.front();
+            piece.remove_prefix(1);
+            return c;
+        };
+
+        llama_detokenize_reader<decltype(next_byte)> raw{next_byte};
+        auto punctuation = [&]() {
+            const int c = raw.take();
+            if (c == ' ') {
+                const int x = raw.peek(0);
+                if (x == '?' || x == '!' || x == '.' || x == ',') {
+                    return raw.take();
+                }
+            }
+            return c;
+        };
+
+        llama_detokenize_reader<decltype(punctuation)> punct{punctuation};
+        auto apostrophes = [&]() {
+            const int c = punct.take();
+            if (c == ' ' && punct.peek(0) == '\'' && punct.peek(1) == ' ') {
+                punct.take();
+                punct.take();
+                return int('\'');
+            }
+            return c;
+        };
+
+        llama_detokenize_reader<decltype(apostrophes)> words{apostrophes};
+        for (int c = words.take(); c >= 0; c = words.take()) {
+            if (c == ' ' && words.peek(0) == '\'') {
+                const int x = words.peek(1);
+                if (x == 's' || x == 'm' || ((x == 'r' || x == 'v') && words.peek(2) == 'e')) {
+                    c = words.take();
+                }
+            }
+            if (total < text_len_max) {
+                text[total] = (char) c;
+            }
+            ++total;
         }
     }
 
     if (total > text_len_max) {
-        return -total;
+        return total > std::numeric_limits<int32_t>::max() ? std::numeric_limits<int32_t>::min() : -(int32_t) total;
     }
-
-    if (clean_spaces) {
-        text -= total;  // restart text
-
-        // first pass: characters ?!.,  //TODO: where do these characters come from?
-        const int32_t total1 = total;
-        total = total ? 1 : 0;
-        for (int32_t i = 1; i < total1; ++i) {
-            const char x = text[i];
-            if (text[i - 1] == ' ') {
-                if (x == '?' || x == '!' || x == '.' || x == ',') {  // " ?", " !", " .", " ,"
-                    total--;  // remove space
-                }
-            }
-            text[total++] = x;
-        }
-
-        // second pass: strip single apostrophe between spaces
-        const int32_t total2 = total;
-        total = total ? 1 : 0;
-        for (int32_t i = 1; i < total2; ++i) {
-            const char x = text[i];
-            if (x == '\'' && i + 1 < total2 && text[i - 1] == ' ' && text[i + 1] == ' ') {  // " ' "
-                total--;           // remove prev space
-                text[++i] = '\0';  // remove next space
-            }
-            text[total++] = x;
-        }
-
-        // third pass: apostrophe contractions  //NOTE: this makes sense?
-        const int32_t total3 = total;
-        total = total ? 1 : 0;
-        for (int32_t i = 1; i < total3; ++i) {
-            const char x = text[i];
-            if (text[i - 1] == ' ') {
-                if (x == '\'' && i + 1 < total3) {
-                    const char x1 = text[i + 1];
-                    if (x1 == 't' || x1 == 'd') {  // " 't", " 'd"
-                        //total--;  // remove space
-                    } else if (x1 == 's' || x1 == 'm') {  // " 's", " 'm"
-                        total--;  // remove space
-                    } else if (i + 2 < total3) {
-                        const char x2 = text[i + 2];
-                        if ((x1 == 'l' && x2 == 'l')) {  // " 'll"
-                            //total--;  // remove space
-                        } else if ((x1 == 'r' && x2 == 'e') || (x1 == 'v' && x2 == 'e')) {  // " 're", " 've"
-                            total--;  // remove space
-                        } else {
-                            //total--;  // remove space
-                        }
-                    } else {
-                        //total--;  // remove space
-                    }
-                }
-            }
-            text[total++] = x;
-        }
-    }
-
-    return total <= text_len_max ? total : -total;
+    return (int32_t) total;
 }
 
 void llama_vocab::impl::print_info() const {
@@ -4696,6 +4724,9 @@ std::string llama_vocab::detokenize(const std::vector<llama_token> & tokens, boo
     std::string text;
     text.resize(std::max(text.capacity(), tokens.size()));
     int32_t n_chars = detokenize(tokens.data(), (int32_t)tokens.size(), &text[0], (int32_t)text.size(), false, special);
+    if (n_chars == std::numeric_limits<int32_t>::min()) {
+        throw std::runtime_error("detokenize: output text too large, result exceeds int32_t limit");
+    }
     if (n_chars < 0) {
         text.resize(-n_chars);
         n_chars = detokenize(tokens.data(), (int32_t)tokens.size(), &text[0], (int32_t)text.size(), false, special);
