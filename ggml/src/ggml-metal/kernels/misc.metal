@@ -352,6 +352,22 @@ kernel void kernel_pad_reflect_1d_f32(
     }
 }
 
+kernel void kernel_mask_below(
+        constant ulong & n,
+        device const uint * src,
+        device const uint * cutoff,
+        device       uint * dst,
+        uint gid  [[thread_position_in_grid]],
+        uint ntot [[threads_per_grid]]) {
+    const uint c = cutoff[0];
+    const uint key = c >> 31 ? 0u - c : c | 0x80000000u;
+    for (ulong i = gid; i < n; i += ntot) {
+        const uint x = src[i];
+        const uint k = x >> 31 ? 0u - x : x | 0x80000000u;
+        dst[i] = (x & 0x7fffffffu) <= 0x7f800000u && (c & 0x7fffffffu) <= 0x7f800000u && k >= key ? x : 0xff800000u;
+    }
+}
+
 kernel void kernel_arange_f32(
     constant   ggml_metal_kargs_arange & args,
     device        char * dst,

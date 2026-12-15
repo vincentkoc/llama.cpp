@@ -462,6 +462,10 @@ static int ggml_metal_op_encode_impl(ggml_metal_op_t ctx, int idx) {
             {
                 n_fuse = ggml_metal_op_roll(ctx, idx);
             } break;
+        case GGML_OP_MASK_BELOW:
+            {
+                n_fuse = ggml_metal_op_mask_below(ctx, idx);
+            } break;
         case GGML_OP_ARANGE:
             {
                 n_fuse = ggml_metal_op_arange(ctx, idx);
@@ -5577,6 +5581,27 @@ int ggml_metal_op_pad_reflect_1d(ggml_metal_op_t ctx, int idx) {
 
     ggml_metal_encoder_dispatch_threadgroups(enc, ne1, ne2, ne3, nth, 1, 1);
 
+    return 1;
+}
+
+int ggml_metal_op_mask_below(ggml_metal_op_t ctx, int idx) {
+    ggml_tensor * op = ctx->node(idx);
+    uint64_t n = ggml_nelements(op);
+    if (n == 0) {
+        return 1;
+    }
+
+    auto enc = ctx->enc;
+    auto pipeline = ggml_metal_library_get_pipeline_base(ctx->lib, op->op);
+    ggml_metal_encoder_set_pipeline(enc, pipeline);
+    ggml_metal_encoder_set_bytes   (enc, &n, sizeof(n), 0);
+    ggml_metal_encoder_set_buffer  (enc, ggml_metal_get_buffer_id(op->src[0]), 1);
+    ggml_metal_encoder_set_buffer  (enc, ggml_metal_get_buffer_id(op->src[1]), 2);
+    ggml_metal_encoder_set_buffer  (enc, ggml_metal_get_buffer_id(op), 3);
+
+    const int nth = 256;
+    const int groups = (int) std::min<uint64_t>(1 + (n - 1) / nth, 65535);
+    ggml_metal_encoder_dispatch_threadgroups(enc, groups, 1, 1, nth, 1, 1);
     return 1;
 }
 
