@@ -1468,6 +1468,7 @@ class GGUFEditorWindow(QMainWindow):
             self.metadata_table.setCellWidget(row, 3, actions_widget)
 
             # Store the change
+            self.metadata_to_remove.discard(key)
             self.metadata_changes[key] = (value_type, value)
             self.modified = True
 
@@ -1501,14 +1502,6 @@ class GGUFEditorWindow(QMainWindow):
 
             # Create writer
             writer = GGUFWriter(file_path, arch=arch, endianess=self.reader.endianess)
-
-            # Get alignment if present
-            alignment = None
-            field = self.reader.get_field(gguf.Keys.General.ALIGNMENT)
-            if field:
-                alignment = field.contents()
-                if alignment is not None:
-                    writer.data_alignment = alignment
 
             # Copy metadata with changes
             for field in self.reader.fields.values():
@@ -1549,6 +1542,15 @@ class GGUFEditorWindow(QMainWindow):
                     sub_type, value = value
 
                 writer.add_key_value(key, value, value_type, sub_type=sub_type)
+
+            alignment = writer.kv_data[0].get(gguf.Keys.General.ALIGNMENT)
+            if alignment is not None:
+                if alignment.type != GGUFValueType.UINT32:
+                    raise ValueError("general.alignment must be a UINT32")
+                value = int(alignment.value)
+                if value <= 0 or value & (value - 1) or value >= 1 << 32:
+                    raise ValueError("general.alignment must be a non-zero power of two within UINT32")
+                writer.data_alignment = value
 
             # Add tensors (including data)
             for tensor in self.reader.tensors:
