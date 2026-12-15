@@ -1235,9 +1235,34 @@ size_t gguf_get_tensor_size(const struct gguf_context * ctx, int64_t tensor_id) 
     return ggml_nbytes(&ctx->info[tensor_id].t);
 }
 
+static uint64_t gguf_next_tensor_offset(const gguf_tensor_info & info, size_t alignment) {
+    const size_t nbytes = ggml_nbytes(&info.t);
+    GGML_ASSERT(nbytes <= SIZE_MAX - (alignment - 1));
+    const size_t padded = GGML_PAD(nbytes, alignment);
+    GGML_ASSERT(info.offset <= SIZE_MAX - padded);
+    return info.offset + padded;
+}
+
+static void gguf_update_tensor_offsets(struct gguf_context * ctx, int64_t first) {
+    const int64_t n_tensors = gguf_get_n_tensors(ctx);
+    for (int64_t i = first; i < n_tensors; ++i) {
+        ctx->info[i].offset = gguf_next_tensor_offset(ctx->info[i - 1], ctx->alignment);
+    }
+}
+
+static void gguf_set_alignment(struct gguf_context * ctx, size_t alignment) {
+    if (ctx->alignment != alignment) {
+        ctx->alignment = alignment;
+        gguf_update_tensor_offsets(ctx, 1);
+    }
+}
+
 int64_t gguf_remove_key(struct gguf_context * ctx, const char * key) {
     const int64_t key_id = gguf_find_key(ctx, key);
     if (key_id >= 0) {
+        if (ctx->kv[key_id].get_key() == GGUF_KEY_GENERAL_ALIGNMENT) {
+            gguf_set_alignment(ctx, GGUF_DEFAULT_ALIGNMENT);
+        }
         ctx->kv.erase(ctx->kv.begin() + key_id);
     }
     return key_id;
@@ -1281,6 +1306,15 @@ void gguf_set_val_i16(struct gguf_context * ctx, const char * key, int16_t val) 
 
 void gguf_set_val_u32(struct gguf_context * ctx, const char * key, uint32_t val) {
     gguf_check_reserved_keys(key, val);
+    if (strcmp(key, GGUF_KEY_GENERAL_ALIGNMENT) == 0) {
+        const int64_t key_id = gguf_find_key(ctx, key);
+        if (key_id >= 0) {
+            ctx->kv.erase(ctx->kv.begin() + key_id);
+        }
+        ctx->kv.emplace_back(GGUF_KEY_GENERAL_ALIGNMENT, val);
+        gguf_set_alignment(ctx, val);
+        return;
+    }
     gguf_remove_key(ctx, key);
     ctx->kv.emplace_back(key, val);
 }
@@ -1417,7 +1451,7 @@ void gguf_add_tensor(
     struct gguf_tensor_info ti;
     ti.t = *tensor;
     ti.offset = ctx->info.empty() ? 0 :
-        ctx->info.back().offset + GGML_PAD(ggml_nbytes(&ctx->info.back().t), ctx->alignment);
+        gguf_next_tensor_offset(ctx->info.back(), ctx->alignment);
     ctx->info.push_back(ti);
 }
 
@@ -1439,11 +1473,7 @@ void gguf_set_tensor_type(struct gguf_context * ctx, const char * name, enum ggm
         tensor->nb[i] = tensor->nb[i - 1]*tensor->ne[i - 1];
     }
 
-    // update offsets
-    const int64_t n_tensors = gguf_get_n_tensors(ctx);
-    for (int64_t i = tensor_id + 1; i < n_tensors; ++i) {
-        ctx->info[i].offset = ctx->info[i - 1].offset + GGML_PAD(ggml_nbytes(&ctx->info[i - 1].t), ctx->alignment);
-    }
+    gguf_update_tensor_offsets(ctx, tensor_id + 1);
 }
 
 void gguf_set_tensor_data(struct gguf_context * ctx, const char * name, const void * data) {

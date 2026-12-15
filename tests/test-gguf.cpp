@@ -1436,6 +1436,40 @@ static std::pair<int, int> test_gguf_set_kv(ggml_backend_dev_t dev, const unsign
     return std::make_pair(npass, ntest);
 }
 
+static void test_writer_alignment() {
+    ggml_context * tensors = ggml_init({4096, nullptr, false});
+    gguf_context * writer = gguf_init_empty();
+    gguf_context * metadata = gguf_init_empty();
+    gguf_set_val_u32(writer, GGUF_KEY_GENERAL_ALIGNMENT, 128);
+    for (int i = 0; i < 2; ++i) {
+        ggml_tensor * t = ggml_new_tensor_1d(tensors, GGML_TYPE_I8, 1);
+        ggml_format_name(t, "tensor%d", i);
+        *(int8_t *) t->data = i + 1;
+        gguf_add_tensor(writer, t);
+    }
+    GGML_ASSERT(gguf_get_tensor_offset(writer, 1) == 128);
+
+    gguf_set_val_u32(metadata, GGUF_KEY_GENERAL_ALIGNMENT, 64);
+    gguf_set_kv(writer, metadata);
+    for (size_t alignment : {size_t(64), size_t(GGUF_DEFAULT_ALIGNMENT)}) {
+        GGML_ASSERT(gguf_get_alignment(writer) == alignment);
+        GGML_ASSERT(gguf_get_tensor_offset(writer, 1) == alignment);
+        std::vector<int8_t> bytes;
+        gguf_write_to_buf(writer, bytes, false);
+        ggml_context * data = nullptr;
+        gguf_context * reader = gguf_init_from_buffer(bytes.data(), bytes.size(), {false, &data});
+        GGML_ASSERT(reader && gguf_get_alignment(reader) == alignment);
+        GGML_ASSERT(*(int8_t *) ggml_get_tensor(data, "tensor0")->data == 1);
+        GGML_ASSERT(*(int8_t *) ggml_get_tensor(data, "tensor1")->data == 2);
+        gguf_free(reader);
+        ggml_free(data);
+        gguf_remove_key(writer, GGUF_KEY_GENERAL_ALIGNMENT);
+    }
+    gguf_free(metadata);
+    gguf_free(writer);
+    ggml_free(tensors);
+}
+
 static void print_usage() {
     printf("usage: test-gguf [seed]\n");
     printf("  if no seed is unspecified then a random seed is used\n");
@@ -1446,6 +1480,8 @@ int main(int argc, char ** argv) {
         print_usage();
         return 1;
     }
+
+    test_writer_alignment();
 
     std::random_device rd;
     const unsigned int seed = argc < 2 ? rd() : std::stoi(argv[1]);
