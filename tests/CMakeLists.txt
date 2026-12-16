@@ -400,6 +400,10 @@ if (NOT LLAMA_SANITIZE_ADDRESS AND NOT GGML_SCHED_NO_REALLOC)
   # TODO: repair known memory leaks
   llama_build_and_test(test-opt.cpp  LABEL "main behavior backend"  LINK ggml)
 endif()
+if (GGML_METAL)
+    llama_build_and_test(test-metal-sort-support.cpp LABEL "main behavior backend" LINK ggml)
+    set_tests_properties(test-metal-sort-support PROPERTIES SKIP_RETURN_CODE 77)
+endif()
 if (GGML_METAL AND NOT GGML_BACKEND_DL)
     # calls the Metal backend's graph optimizer and fusion table directly
     llama_build_and_test(test-metal-graph-optimize.cpp  LABEL "main behavior backend"  LINK ggml ggml-metal)

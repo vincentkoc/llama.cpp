@@ -1720,9 +1720,10 @@ bool ggml_metal_device_supports_op(ggml_metal_device_t dev, const struct ggml_te
             return op->src[0]->type == GGML_TYPE_F32;
         case GGML_OP_LEAKY_RELU:
             return op->src[0]->type == GGML_TYPE_F32 || op->src[0]->type == GGML_TYPE_F16;
-        case GGML_OP_MASK_BELOW:
         case GGML_OP_ARGSORT:
         case GGML_OP_TOP_K:
+            return op->src[0]->type == GGML_TYPE_F32 && ggml_is_contiguous_rows(op->src[0]);
+        case GGML_OP_MASK_BELOW:
         case GGML_OP_ARANGE:
             return true;
         case GGML_OP_ROLL:
