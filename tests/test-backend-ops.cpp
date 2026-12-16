@@ -7323,26 +7323,44 @@ struct test_argsort : public test_case {
 // GGML_OP_TOP_K
 struct test_sort_strided_rows : public test_case {
     const ggml_op op;
+    const bool strided_columns;
+    const ggml_sort_order order;
     ggml_tensor * backing = nullptr;
 
-    explicit test_sort_strided_rows(ggml_op op) : op(op) {}
+    explicit test_sort_strided_rows(ggml_op op, bool strided_columns = false, ggml_sort_order order = GGML_SORT_ORDER_DESC)
+        : op(op), strided_columns(strided_columns), order(order) {}
 
-    std::string vars() override { return "padded_planes=1"; }
+    std::string vars() override {
+        if (!strided_columns) {
+            return "padded_planes=1";
+        }
+        return order == GGML_SORT_ORDER_ASC ? "strided_columns=1,ascending=1" : "strided_columns=1";
+    }
     bool run_whole_graph() override { return true; }
     double max_err() override { return 0.0; }
 
     ggml_tensor * build_graph(ggml_context * ctx) override {
-        backing = ggml_new_tensor_4d(ctx, GGML_TYPE_F32, 8, 3, 3, 2);
-        ggml_tensor * view = ggml_view_4d(ctx, backing, 8, 2, 2, 2,
-                backing->nb[1], backing->nb[2], backing->nb[3], backing->nb[1]);
-        return op == GGML_OP_TOP_K ? ggml_top_k(ctx, view, 1) : ggml_argsort(ctx, view, GGML_SORT_ORDER_DESC);
+        ggml_tensor * view;
+        if (strided_columns) {
+            backing = ggml_new_tensor_4d(ctx, GGML_TYPE_F32, 3, 8, 3, 2);
+            view = ggml_view_4d(ctx, backing, 2, 8, 2, 2,
+                    backing->nb[1], backing->nb[2], backing->nb[3], backing->nb[0]);
+            view = ggml_permute(ctx, view, 1, 0, 2, 3);
+        } else {
+            backing = ggml_new_tensor_4d(ctx, GGML_TYPE_F32, 8, 3, 3, 2);
+            view = ggml_view_4d(ctx, backing, 8, 2, 2, 2,
+                    backing->nb[1], backing->nb[2], backing->nb[3], backing->nb[1]);
+        }
+        return op == GGML_OP_TOP_K ? ggml_top_k(ctx, view, 1) : ggml_argsort(ctx, view, order);
     }
 
     void initialize_tensors(ggml_context * /*ctx*/) override {
         std::vector<float> data(ggml_nelements(backing));
-        for (int row = 0; row < ggml_nrows(backing); ++row) {
+        for (int row = 0; row < ggml_nelements(backing)/8; ++row) {
             for (int i = 0; i < 8; ++i) {
-                data[8*row + (row + i)%8] = (float) i;
+                const int col = (row + i)%8;
+                const int index = strided_columns ? row%3 + 3*(col + 8*(row/3)) : 8*row + col;
+                data[index] = (float) i;
             }
         }
         ggml_backend_tensor_set(backing, data.data(), 0, ggml_nbytes(backing));
@@ -7354,7 +7372,7 @@ struct test_sort_strided_rows : public test_case {
         for (size_t row = 0; row < 8; ++row) {
             const size_t src_row = 1 + row%2 + 3*((row/2)%2) + 9*(row/4);
             for (size_t i = 0; i < width; ++i) {
-                const float expected = (float) ((src_row + 7 - i)%8);
+                const float expected = (float) ((src_row + (order == GGML_SORT_ORDER_ASC ? i : 7 - i))%8);
                 if (a[row*width + i] != expected || b[row*width + i] != expected) {
                     return 1.0;
                 }
@@ -13631,6 +13649,11 @@ static bool test_backend(ggml_backend_t backend, ggml_backend_dev_t dev, test_mo
             test_cases = make_test_cases_eval();
             if (mode == MODE_TEST) {
                 const char * reg = ggml_backend_reg_name(ggml_backend_dev_backend_reg(dev));
+                if (strcmp(reg, "CPU") == 0) {
+                    test_cases.emplace_back(new test_sort_strided_rows(GGML_OP_ARGSORT, true));
+                    test_cases.emplace_back(new test_sort_strided_rows(GGML_OP_ARGSORT, true, GGML_SORT_ORDER_ASC));
+                    test_cases.emplace_back(new test_sort_strided_rows(GGML_OP_TOP_K, true));
+                }
                 if (strcmp(reg, "CPU") == 0 || strcmp(reg, "MTL") == 0) {
                     test_cases.emplace_back(new test_sort_strided_rows(GGML_OP_ARGSORT));
                     test_cases.emplace_back(new test_sort_strided_rows(GGML_OP_TOP_K));

@@ -8723,30 +8723,39 @@ void ggml_compute_forward_timestep_embedding(
 
 // ggml_compute_forward_argsort
 
-static const float * ggml_sort_src_row(const ggml_tensor * src, int64_t row, bool flat_rows) {
+static const char * ggml_sort_src_row(const ggml_tensor * src, int64_t row, bool flat_rows) {
     if (flat_rows) {
-        return (const float *) ((const char *) src->data + row*src->nb[1]);
+        return (const char *) src->data + row*src->nb[1];
     }
 
     const int64_t i1 = row % src->ne[1];
     const int64_t plane = row / src->ne[1];
     const int64_t i2 = plane % src->ne[2];
     const int64_t i3 = plane / src->ne[2];
-    return (const float *) ((const char *) src->data + i1*src->nb[1] + i2*src->nb[2] + i3*src->nb[3]);
+    return (const char *) src->data + i1*src->nb[1] + i2*src->nb[2] + i3*src->nb[3];
 }
 
-template<enum ggml_sort_order order>
+template<enum ggml_sort_order order, bool strided>
 struct cmp_argsort {
-    const float * data;
+    const char * data;
+    size_t stride;
+
+    float value(int32_t i) const {
+        float v;
+        memcpy(&v, data + i*(strided ? stride : sizeof(float)), sizeof(v));
+        return v;
+    }
+
     bool operator()(int32_t a, int32_t b) const {
         if constexpr (order == GGML_SORT_ORDER_ASC) {
-            return data[a] < data[b];
+            return value(a) < value(b);
         } else {
-            return data[a] > data[b];
+            return value(a) > value(b);
         }
     }
 };
 
+template<bool strided>
 static void ggml_compute_forward_argsort_f32(
     const ggml_compute_params * params,
     ggml_tensor * dst) {
@@ -8766,7 +8775,7 @@ static void ggml_compute_forward_argsort_f32(
     ggml_sort_order order = (ggml_sort_order) ggml_get_op_params_i32(dst, 0);
 
     for (int64_t i = ith; i < nr; i += nth) {
-        const float * src_data = ggml_sort_src_row(src0, i, flat_rows);
+        const char * src_data = ggml_sort_src_row(src0, i, flat_rows);
 
         int32_t * dst_data = (int32_t *)((char *) dst->data + i*nb1);
 
@@ -8776,11 +8785,11 @@ static void ggml_compute_forward_argsort_f32(
 
         switch (order) {
             case GGML_SORT_ORDER_ASC:
-                std::sort(dst_data, dst_data + ne0, cmp_argsort<GGML_SORT_ORDER_ASC>{src_data});
+                std::sort(dst_data, dst_data + ne0, cmp_argsort<GGML_SORT_ORDER_ASC, strided>{src_data, nb00});
                 break;
 
             case GGML_SORT_ORDER_DESC:
-                std::sort(dst_data, dst_data + ne0, cmp_argsort<GGML_SORT_ORDER_DESC>{src_data});
+                std::sort(dst_data, dst_data + ne0, cmp_argsort<GGML_SORT_ORDER_DESC, strided>{src_data, nb00});
                 break;
 
             default:
@@ -8798,7 +8807,11 @@ void ggml_compute_forward_argsort(
     switch (src0->type) {
         case GGML_TYPE_F32:
             {
-                ggml_compute_forward_argsort_f32(params, dst);
+                if (src0->nb[0] == sizeof(float)) {
+                    ggml_compute_forward_argsort_f32<false>(params, dst);
+                } else {
+                    ggml_compute_forward_argsort_f32<true>(params, dst);
+                }
             } break;
         default:
             {
@@ -8809,13 +8822,7 @@ void ggml_compute_forward_argsort(
 
 // ggml_compute_forward_top_k
 
-struct cmp_top_k {
-    const float * data;
-    bool operator()(int32_t a, int32_t b) const {
-        return data[a] > data[b];
-    }
-};
-
+template<bool strided>
 static void ggml_compute_forward_top_k_f32(
     const ggml_compute_params * params,
     ggml_tensor * dst) {
@@ -8837,13 +8844,13 @@ static void ggml_compute_forward_top_k_f32(
     int32_t * tmp = (int32_t *) params->wdata + (ne00 + CACHE_LINE_SIZE_F32) * ith;
 
     for (int64_t i = ith; i < nr; i += nth) {
-        const float * src_data = ggml_sort_src_row(src0, i, flat_rows);
+        const char * src_data = ggml_sort_src_row(src0, i, flat_rows);
 
         for (int64_t j = 0; j < ne00; j++) {
             tmp[j] = j;
         }
 
-        std::partial_sort(tmp, tmp + top_k, tmp + ne00, cmp_top_k{src_data});
+        std::partial_sort(tmp, tmp + top_k, tmp + ne00, cmp_argsort<GGML_SORT_ORDER_DESC, strided>{src_data, nb00});
 
         int32_t * dst_data = (int32_t *)((char *) dst->data + i*nb1);
 
@@ -8865,7 +8872,11 @@ void ggml_compute_forward_top_k(
     switch (src0->type) {
         case GGML_TYPE_F32:
             {
-                ggml_compute_forward_top_k_f32(params, dst);
+                if (src0->nb[0] == sizeof(float)) {
+                    ggml_compute_forward_top_k_f32<false>(params, dst);
+                } else {
+                    ggml_compute_forward_top_k_f32<true>(params, dst);
+                }
             } break;
         default:
             {
