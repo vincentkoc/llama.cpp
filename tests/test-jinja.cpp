@@ -852,6 +852,12 @@ static void test_filters(testing & t) {
         "Hello World"
     );
 
+    test_template(t, "title across concatenated parts",
+        "{{ (prefix ~ suffix)|title }}|{{ (prefix ~ ' ' ~ suffix).title() }}",
+        {{"prefix", "he"}, {"suffix", "LLO WORLD"}},
+        "Hello World|He Llo World"
+    );
+
     test_template(t, "trim",
         "{{ '  \r\n\thello\t\n\r  '|trim }}",
         json::object(),
@@ -1853,6 +1859,20 @@ static void test_string_methods(testing & t) {
             t.assert_true("empty input", result.parts[0].val.empty() && result.parts[0].is_input);
             t.assert_true("template prefix", result.parts[1].val == "He" && !result.parts[1].is_input);
             t.assert_true("input suffix", result.parts[2].val == "llo" && result.parts[2].is_input);
+        }
+    });
+
+    t.test("title preserves input marks within and between words", [](testing & t) {
+        jinja::string text("he", false);
+        text.append(jinja::string("", true));
+        text.append(jinja::string("LLO ", true));
+        text.append(jinja::string("WORLD", false));
+        const auto result = text.titlecase();
+        if (t.assert_true("four parts", result.parts.size() == 4)) {
+            t.assert_true("template prefix", result.parts[0].val == "He" && !result.parts[0].is_input);
+            t.assert_true("empty input", result.parts[1].val.empty() && result.parts[1].is_input);
+            t.assert_true("input suffix", result.parts[2].val == "llo " && result.parts[2].is_input);
+            t.assert_true("next word", result.parts[3].val == "World" && !result.parts[3].is_input);
         }
     });
 

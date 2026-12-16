@@ -148,21 +148,19 @@ string string::capitalize() {
     return *this;
 }
 string string::titlecase() {
-    return apply_transform(*this, [](const std::string & s) {
-        std::string res = s;
-        bool capitalize_next = true;
-        for (char &c : res) {
-            if (isspace(static_cast<unsigned char>(c))) {
+    bool capitalize_next = true;
+    for (auto & part : parts) {
+        for (char & c : part.val) {
+            const auto byte = static_cast<unsigned char>(c);
+            if (std::isspace(byte)) {
                 capitalize_next = true;
-            } else if (capitalize_next) {
-                c = ::toupper(static_cast<unsigned char>(c));
-                capitalize_next = false;
             } else {
-                c = ::tolower(static_cast<unsigned char>(c));
+                c = capitalize_next ? std::toupper(byte) : std::tolower(byte);
+                capitalize_next = false;
             }
         }
-        return res;
-    });
+    }
+    return *this;
 }
 // mirrors Python str.isspace() (CPython Py_UNICODE_ISSPACE)
 static bool is_unicode_whitespace(uint32_t cp) {
