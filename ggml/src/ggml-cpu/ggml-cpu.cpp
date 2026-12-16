@@ -474,6 +474,8 @@ static bool ggml_backend_cpu_device_supports_op(ggml_backend_dev_t dev, const st
         case GGML_OP_ARGSORT:
         case GGML_OP_TOP_K:
             return src0->type == GGML_TYPE_F32;
+        case GGML_OP_REPEAT_BACK:
+            return ggml_is_empty(op) || (src0->type == GGML_TYPE_F32 && src0->nb[0] == sizeof(float) && op->nb[0] == sizeof(float));
         case GGML_OP_GET_ROWS_BACK:
             return src0->type == GGML_TYPE_F32 || src0->type == GGML_TYPE_F16;
         case GGML_OP_OUT_PROD:
