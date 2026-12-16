@@ -1008,7 +1008,7 @@ void server_task_result_cmpl_partial::update(task_result_state & state) {
     // track if the accumulated message has any reasoning content
     anthropic_has_reasoning = !state.chat_msg.reasoning_content.empty();
 
-    if (res_type == TASK_RESPONSE_TYPE_OAI_RESP && !state.oai_resp_created && (is_progress || n_decoded == 1)) {
+    if (res_type == TASK_RESPONSE_TYPE_OAI_RESP) {
         state.oai_resp_created = true;
     }
 

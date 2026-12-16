@@ -213,6 +213,26 @@ static void test_sse(testing & t) {
                 format_oai_resp_sse(json::array({ev, ev})));
     });
 
+    t.test("oai_resp_delayed_first_chunk", [](testing & t) {
+        task_result_state state;
+        for (int n_decoded : {3, 4}) {
+            server_task_result_cmpl_partial chunk{};
+            chunk.res_type = TASK_RESPONSE_TYPE_OAI_RESP;
+            chunk.n_decoded = n_decoded;
+            chunk.content = common_chat_input("a");
+            chunk.update(state);
+
+            int created = 0;
+            for (const auto & event : chunk.to_json()) {
+                if (event.at("event") == "response.created") {
+                    ++created;
+                    t.assert_equal("response id", state.oai_resp_id, event.at("data").at("response").at("id").get<std::string>());
+                }
+            }
+            t.assert_equal("created events", n_decoded == 3 ? 1 : 0, created);
+        }
+    });
+
     t.test("anthropic", [](testing & t) {
         json ev = {{"event", "message_start"}, {"data", {{"type", "message_start"}}}};
         t.assert_equal("with event", std::string("event: message_start\ndata: {\"type\":\"message_start\"}\n\n"), format_anthropic_sse(ev));
