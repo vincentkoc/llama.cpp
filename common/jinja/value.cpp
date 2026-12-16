@@ -1597,6 +1597,20 @@ static value from_json(const common_json & j, bool mark_input, int depth = 0) {
     }
 }
 
+// Compare an integer with the exact binary64 value, including fractional values.
+static double integer_float_order(int64_t i, double f) {
+    if (std::isnan(f)) { return f; }
+    if (f >= 0x1p63)   { return -1; }
+    if (f < -0x1p63)   { return 1; }
+
+    const int64_t whole = static_cast<int64_t>(f);
+    if (i != whole) {
+        return i < whole ? -1 : 1;
+    }
+    // An integer equal to the truncated float is exactly representable here.
+    return static_cast<double>(i) - f;
+}
+
 // compare operator for value_t
 bool value_compare(const value & a, const value & b, value_compare_op op) {
     auto cmp = [&]() {
@@ -1604,19 +1618,26 @@ bool value_compare(const value & a, const value & b, value_compare_op op) {
         if ((is_val<value_int>(a) || is_val<value_float>(a)) &&
             (is_val<value_int>(b) || is_val<value_float>(b))){
             try {
-                if (op == value_compare_op::eq) {
-                    return a->as_float() == b->as_float();
-                } else if (op == value_compare_op::ge) {
-                    return a->as_float() >= b->as_float();
-                } else if (op == value_compare_op::gt) {
-                    return a->as_float() > b->as_float();
-                } else if (op == value_compare_op::lt) {
-                    return a->as_float() < b->as_float();
-                } else if (op == value_compare_op::ne) {
-                    return a->as_float() != b->as_float();
-                } else {
+                const auto compare = [op](auto x, auto y) {
+                    switch (op) {
+                        case value_compare_op::eq: return x == y;
+                        case value_compare_op::ge: return x >= y;
+                        case value_compare_op::gt: return x > y;
+                        case value_compare_op::lt: return x < y;
+                        case value_compare_op::ne: return x != y;
+                    }
                     throw std::runtime_error("Unsupported comparison operator for numeric types");
+                };
+                if (is_val<value_int>(a)) {
+                    if (is_val<value_int>(b)) {
+                        return compare(a->as_int(), b->as_int());
+                    }
+                    return compare(integer_float_order(a->as_int(), b->as_float()), 0.0);
                 }
+                if (is_val<value_int>(b)) {
+                    return compare(0.0, integer_float_order(b->as_int(), a->as_float()));
+                }
+                return compare(a->as_float(), b->as_float());
             } catch (...) {}
         }
         // compare string and number

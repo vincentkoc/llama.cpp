@@ -417,6 +417,16 @@ static void test_loops(testing & t) {
 }
 
 static void test_expressions(testing & t) {
+    test_template(t, "order integers with fractional and out-of-range floats",
+        "{{ lo > below }},{{ hi < above }},{{ neg < -0.5 }},{{ -1.5 < neg }},{{ z <= half }},{{ half >= z }}",
+        {{"lo", INT64_MIN}, {"hi", INT64_MAX}, {"below", -0x1.0000000000001p63}, {"above", 0x1p63},
+         {"neg", -1}, {"z", 0}, {"half", 0.5}}, "True,True,True,True,True,True");
+    test_template(t, "order distinct large integers",
+        "{{ a < b }},{{ b > a }},{{ b <= a }},{{ a >= b }},{{ a <= a }},{{ b >= b }}",
+        {{"a", INT64_C(9007199254740993)}, {"b", INT64_C(9007199254740995)}}, "True,True,False,False,True,True");
+    test_template(t, "order negative large integers",
+        "{{ a > b }},{{ b < a }},{{ a <= b }},{{ b >= a }}",
+        {{"a", INT64_C(-9007199254740993)}, {"b", INT64_C(-9007199254740995)}}, "True,True,False,False");
     test_template(t, "true division with a rounded integer operand",
         "{{ (n / f) == a }},{{ (f / n) == b }}",
         {{"n", INT64_C(9007199254740993)}, {"f", 2.0}, {"a", 4503599627370496.0}, {"b", 0x1p-52}}, "True,True");
@@ -765,6 +775,23 @@ static void test_set_statement(testing & t) {
 }
 
 static void test_filters(testing & t) {
+    const json keys = json::array({INT64_C(9007199254740993), INT64_C(9007199254740994), 9007199254740996.0});
+    for (const std::string order : {"abc", "acb", "bac", "bca", "cab", "cba"}) {
+        json rows = json::array();
+        json ranks = json::object();
+        for (char c : order) {
+            const std::string name(1, c);
+            rows.push_back({{"name", name}, {"key", keys[c - 'a']}});
+            ranks[name] = keys[c - 'a'];
+        }
+        test_template(t, "order mixed numeric keys " + order,
+            "{% for row in rows|sort(attribute='key') %}{{ row.name }}{% endfor %}|{% for k,v in ranks|dictsort(by='value') %}{{ k }}{% endfor %}",
+            {{"rows", rows}, {"ranks", ranks}}, "abc|abc");
+    }
+    test_template(t, "order large integers in filters",
+        "{{ [b, a]|min }},{{ [a, b]|max }},{{ [b, a]|sort|join(',') }}",
+        {{"a", INT64_C(9007199254740993)}, {"b", INT64_C(9007199254740995)}},
+        "9007199254740993,9007199254740995,9007199254740993,9007199254740995");
     for (const std::string filter : {"upper", "lower", "title", "capitalize"}) {
         for (const std::string input : {"'hello'", "missing"}) {
             test_template_error(t, filter + " rejects unknown keyword on " + input,

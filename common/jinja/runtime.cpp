@@ -320,17 +320,13 @@ value binary_expression::execute_impl(context & ctx) const {
             JJ_DEBUG("Modulo operation: %f %% %f = %f", a, b, rem);
             return mk_val<value_float>(rem);
         } else if (op.value == "<") {
-            JJ_DEBUG("Comparison operation: %f < %f is %d", a, b, a < b);
-            return mk_val<value_bool>(a < b);
+            return mk_val<value_bool>(value_compare(left_val, right_val, value_compare_op::lt));
         } else if (op.value == ">") {
-            JJ_DEBUG("Comparison operation: %f > %f is %d", a, b, a > b);
-            return mk_val<value_bool>(a > b);
+            return mk_val<value_bool>(value_compare(left_val, right_val, value_compare_op::gt));
         } else if (op.value == ">=") {
-            JJ_DEBUG("Comparison operation: %f >= %f is %d", a, b, a >= b);
-            return mk_val<value_bool>(a >= b);
+            return mk_val<value_bool>(value_compare(left_val, right_val, value_compare_op::ge));
         } else if (op.value == "<=") {
-            JJ_DEBUG("Comparison operation: %f <= %f is %d", a, b, a <= b);
-            return mk_val<value_bool>(a <= b);
+            return mk_val<value_bool>(value_compare(right_val, left_val, value_compare_op::ge));
         }
     }
 
