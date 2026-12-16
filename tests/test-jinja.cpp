@@ -840,6 +840,12 @@ static void test_filters(testing & t) {
         "Hello world"
     );
 
+    test_template(t, "capitalize concatenated parts",
+        "{{ (prefix ~ suffix)|capitalize }}|{{ ('!' ~ suffix).capitalize() }}",
+        {{"prefix", "he"}, {"suffix", "LLO"}},
+        "Hello|!llo"
+    );
+
     test_template(t, "title",
         "{{ 'hello world'|title }}",
         json::object(),
@@ -1838,6 +1844,18 @@ static void test_tests(testing & t) {
 }
 
 static void test_string_methods(testing & t) {
+    t.test("capitalize preserves the parts and their input marks", [](testing & t) {
+        jinja::string text("", true);
+        text.append(jinja::string("he", false));
+        text.append(jinja::string("LLO", true));
+        const auto result = text.capitalize();
+        if (t.assert_true("three parts", result.parts.size() == 3)) {
+            t.assert_true("empty input", result.parts[0].val.empty() && result.parts[0].is_input);
+            t.assert_true("template prefix", result.parts[1].val == "He" && !result.parts[1].is_input);
+            t.assert_true("input suffix", result.parts[2].val == "llo" && result.parts[2].is_input);
+        }
+    });
+
     t.test("whitespace split keeps bytes and input marks", [](testing & t) {
         const bool input_mark = true;
         const std::string first = "a\xc0\xa0x";

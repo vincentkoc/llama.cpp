@@ -3,6 +3,7 @@
 #include "unicode.h"
 
 #include <algorithm>
+#include <cctype>
 #include <functional>
 #include <optional>
 #include <sstream>
@@ -136,13 +137,15 @@ string string::lowercase() {
     });
 }
 string string::capitalize() {
-    return apply_transform(*this, [](const std::string & s) {
-        if (s.empty()) return s;
-        std::string res = s;
-        res[0] = ::toupper(static_cast<unsigned char>(res[0]));
-        std::transform(res.begin() + 1, res.end(), res.begin() + 1, ::tolower);
-        return res;
-    });
+    bool first = true;
+    for (auto & part : parts) {
+        for (char & c : part.val) {
+            const auto byte = static_cast<unsigned char>(c);
+            c = first ? std::toupper(byte) : std::tolower(byte);
+            first = false;
+        }
+    }
+    return *this;
 }
 string string::titlecase() {
     return apply_transform(*this, [](const std::string & s) {
