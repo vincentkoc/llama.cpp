@@ -102,6 +102,17 @@ static void for_slice_indices(size_t size, int64_t start, int64_t stop, int64_t 
     }
 }
 
+static size_t text_character_size(const std::string & text, size_t pos) {
+    if (static_cast<unsigned char>(text[pos]) < 0x80) {
+        return 1;
+    }
+    static constexpr uint32_t min_scalar[] = {0, 0, 0x80, 0x800, 0x10000};
+    const auto cp = common_parse_utf8_codepoint(text, pos);
+    const bool scalar = cp.status == utf8_parse_result::SUCCESS && cp.codepoint >= min_scalar[cp.bytes_consumed]
+        && (cp.codepoint < 0xD800 || cp.codepoint > 0xDFFF) && cp.codepoint <= 0x10FFFF;
+    return scalar ? cp.bytes_consumed : 1;
+}
+
 static std::string slice_text(const std::string & text, int64_t start, int64_t stop, int64_t step) {
     std::string result;
     if (std::all_of(text.begin(), text.end(), [](unsigned char c) { return c < 0x80; })) {
@@ -109,14 +120,10 @@ static std::string slice_text(const std::string & text, int64_t start, int64_t s
         return result;
     }
 
-    static constexpr uint32_t min_scalar[] = {0, 0, 0x80, 0x800, 0x10000};
     std::vector<size_t> offsets;
     for (size_t pos = 0; pos < text.size();) {
         offsets.push_back(pos);
-        const auto cp = common_parse_utf8_codepoint(text, pos);
-        const bool scalar = cp.status == utf8_parse_result::SUCCESS && cp.codepoint >= min_scalar[cp.bytes_consumed]
-            && (cp.codepoint < 0xD800 || cp.codepoint > 0xDFFF) && cp.codepoint <= 0x10FFFF;
-        pos += scalar ? cp.bytes_consumed : 1;
+        pos += text_character_size(text, pos);
     }
     offsets.push_back(text.size());
     for_slice_indices(offsets.size() - 1, start, stop, step, [&](size_t i) {
@@ -903,11 +910,13 @@ const func_builtins & value_string_t::get_builtins() const {
                     std::string new_res;
                     new_res.reserve(str.length() + new_str.length() * (str.length() + 1));
                     new_res += new_str;
-                    for (const char c : str) {
-                        new_res.push_back(c);
+                    for (size_t i = 0; i < str.size();) {
+                        const size_t width = text_character_size(str, i);
+                        new_res.append(str, i, width);
                         new_res += new_str;
+                        i += width;
                     }
-                    str = new_res;
+                    str = std::move(new_res);
                 } else {
                     while ((pos = str.find(old_str, pos)) != std::string::npos) {
                         str.replace(pos, old_str.length(), new_str);

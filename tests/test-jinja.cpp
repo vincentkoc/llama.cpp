@@ -2050,6 +2050,12 @@ static void test_string_methods(testing & t) {
         ".h.e.l.l.o. .w.o.r.l.d."
     );
 
+    test_template(t, "empty pattern replacement keeps UTF-8 codepoints",
+        "{{ s.replace('', '.') }}|{{ s|replace('', '.', -1) }}",
+        {{"s", "\xc3\xa9\xe6\xb0\xb4\xf0\x9f\xa6\x8a"}},
+        ".\xc3\xa9.\xe6\xb0\xb4.\xf0\x9f\xa6\x8a.|.\xc3\xa9.\xe6\xb0\xb4.\xf0\x9f\xa6\x8a."
+    );
+
     test_template(t, "string.replace() with count",
         "{{ s.replace('a', 'X', 2) }}",
         {{"s", "banana"}},
@@ -3006,6 +3012,11 @@ static void test_string_parts(testing & t) {
         const std::string bytes = "\xc0\xaf\xed\xa0\x80\xf4\x90\x80\x80";
         const auto reversed = render("{{ s[::-1] }}", {{"s", bytes}});
         t.assert_true("raw bytes reverse individually", reversed.str() == std::string(bytes.rbegin(), bytes.rend()));
+    });
+
+    t.test("empty pattern replacement preserves raw bytes outside UTF-8", [&](testing & t) {
+        const auto result = render("{{ s.replace('', '.') }}", {{"s", "\xc0\xaf\xc3\xa9"}});
+        t.assert_true("each raw byte and valid character stays intact", result.str() == ".\xc0.\xaf.\xc3\xa9.");
     });
 
     t.test("replace with zero count keeps string parts", [](testing & t) {
