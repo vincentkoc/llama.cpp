@@ -8723,6 +8723,18 @@ void ggml_compute_forward_timestep_embedding(
 
 // ggml_compute_forward_argsort
 
+static const float * ggml_sort_src_row(const ggml_tensor * src, int64_t row, bool flat_rows) {
+    if (flat_rows) {
+        return (const float *) ((const char *) src->data + row*src->nb[1]);
+    }
+
+    const int64_t i1 = row % src->ne[1];
+    const int64_t plane = row / src->ne[1];
+    const int64_t i2 = plane % src->ne[2];
+    const int64_t i3 = plane / src->ne[2];
+    return (const float *) ((const char *) src->data + i1*src->nb[1] + i2*src->nb[2] + i3*src->nb[3]);
+}
+
 template<enum ggml_sort_order order>
 struct cmp_argsort {
     const float * data;
@@ -8749,11 +8761,12 @@ static void ggml_compute_forward_argsort_f32(
     const int nth = params->nth;
 
     const int64_t nr = ggml_nrows(src0);
+    const bool flat_rows = ggml_is_contiguous_1(src0);
 
     ggml_sort_order order = (ggml_sort_order) ggml_get_op_params_i32(dst, 0);
 
     for (int64_t i = ith; i < nr; i += nth) {
-        const float * src_data = (float *)((char *) src0->data + i*nb01);
+        const float * src_data = ggml_sort_src_row(src0, i, flat_rows);
 
         int32_t * dst_data = (int32_t *)((char *) dst->data + i*nb1);
 
@@ -8817,13 +8830,14 @@ static void ggml_compute_forward_top_k_f32(
     const int nth = params->nth;
 
     const int64_t nr = ggml_nrows(src0);
+    const bool flat_rows = ggml_is_contiguous_1(src0);
 
     const int top_k = ne0;
 
     int32_t * tmp = (int32_t *) params->wdata + (ne00 + CACHE_LINE_SIZE_F32) * ith;
 
     for (int64_t i = ith; i < nr; i += nth) {
-        const float * src_data = (float *)((char *) src0->data + i*nb01);
+        const float * src_data = ggml_sort_src_row(src0, i, flat_rows);
 
         for (int64_t j = 0; j < ne00; j++) {
             tmp[j] = j;

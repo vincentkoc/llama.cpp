@@ -7321,6 +7321,49 @@ struct test_argsort : public test_case {
 };
 
 // GGML_OP_TOP_K
+struct test_sort_strided_rows : public test_case {
+    const ggml_op op;
+    ggml_tensor * backing = nullptr;
+
+    explicit test_sort_strided_rows(ggml_op op) : op(op) {}
+
+    std::string vars() override { return "padded_planes=1"; }
+    bool run_whole_graph() override { return true; }
+    double max_err() override { return 0.0; }
+
+    ggml_tensor * build_graph(ggml_context * ctx) override {
+        backing = ggml_new_tensor_4d(ctx, GGML_TYPE_F32, 8, 3, 3, 2);
+        ggml_tensor * view = ggml_view_4d(ctx, backing, 8, 2, 2, 2,
+                backing->nb[1], backing->nb[2], backing->nb[3], backing->nb[1]);
+        return op == GGML_OP_TOP_K ? ggml_top_k(ctx, view, 1) : ggml_argsort(ctx, view, GGML_SORT_ORDER_DESC);
+    }
+
+    void initialize_tensors(ggml_context * /*ctx*/) override {
+        std::vector<float> data(ggml_nelements(backing));
+        for (int row = 0; row < ggml_nrows(backing); ++row) {
+            for (int i = 0; i < 8; ++i) {
+                data[8*row + (row + i)%8] = (float) i;
+            }
+        }
+        ggml_backend_tensor_set(backing, data.data(), 0, ggml_nbytes(backing));
+    }
+
+    double err(const float * a, const float * b, size_t n) override {
+        const size_t width = op == GGML_OP_TOP_K ? 1 : 8;
+        GGML_ASSERT(n == 8*width);
+        for (size_t row = 0; row < 8; ++row) {
+            const size_t src_row = 1 + row%2 + 3*((row/2)%2) + 9*(row/4);
+            for (size_t i = 0; i < width; ++i) {
+                const float expected = (float) ((src_row + 7 - i)%8);
+                if (a[row*width + i] != expected || b[row*width + i] != expected) {
+                    return 1.0;
+                }
+            }
+        }
+        return 0.0;
+    }
+};
+
 struct test_top_k : public test_case {
     const ggml_type type;
     const std::array<int64_t, 4> ne;
@@ -13586,6 +13629,13 @@ static bool test_backend(ggml_backend_t backend, ggml_backend_dev_t dev, test_mo
         case MODE_GRAD:
         case MODE_SUPPORT:
             test_cases = make_test_cases_eval();
+            if (mode == MODE_TEST) {
+                const char * reg = ggml_backend_reg_name(ggml_backend_dev_backend_reg(dev));
+                if (strcmp(reg, "CPU") == 0 || strcmp(reg, "MTL") == 0) {
+                    test_cases.emplace_back(new test_sort_strided_rows(GGML_OP_ARGSORT));
+                    test_cases.emplace_back(new test_sort_strided_rows(GGML_OP_TOP_K));
+                }
+            }
             break;
         case MODE_PERF:
             test_cases = make_test_cases_perf();
