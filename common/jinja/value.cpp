@@ -511,7 +511,7 @@ const func_builtins & global_builtins() {
         {"test_is_string", test_type_fn<value_string>},
         {"test_is_integer", test_type_fn<value_int>},
         {"test_is_float", test_type_fn<value_float>},
-        {"test_is_number", test_type_fn<value_int, value_float>},
+        {"test_is_number", test_type_fn<value_bool, value_int, value_float>},
         {"test_is_iterable", test_type_fn<value_object, value_array, value_string, value_undefined>},
         {"test_is_sequence", test_type_fn<value_object, value_array, value_string, value_undefined>},
         {"test_is_mapping", test_type_fn<value_object>},

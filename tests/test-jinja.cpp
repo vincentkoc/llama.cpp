@@ -1740,6 +1740,18 @@ static void test_tests(testing & t) {
         "yes"
     );
 
+    test_template(t, "boolean number and integer tests",
+        "{{ true is number }},{{ false is number }},{{ true is integer }},{{ false is boolean }}",
+        json::object(),
+        "True,True,False,True"
+    );
+
+    test_template(t, "select numbers includes booleans",
+        "{{ [true, '1', 2, none, false, 1.5] | select('number') | list | tojson }}",
+        json::object(),
+        "[true, 2, false, 1.5]"
+    );
+
     test_template(t, "is number",
         "{% if x is number %}yes{% endif %}",
         {{"x", 42}},
