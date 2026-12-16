@@ -1559,6 +1559,25 @@ static void test_tests(testing & t) {
         "yes"
     );
 
+    test_template(t, "equality tests keep numeric and string values distinct",
+        "{{ 1 is eq('1') }},{{ '1' is equalto(1) }},{{ '1' is ne(1) }}",
+        json::object(), "False,False,True");
+
+    test_template(t, "equality tests compare none and boolean values",
+        "{{ none is eq(none) }},{{ none is ne(0) }},{{ true is equalto(1) }},{{ 0 is ne(false) }}",
+        json::object(), "True,True,True,False");
+
+    test_template(t, "equality tests compare sequence values",
+        "{{ [1, 2] is equalto([1, 2]) }},{{ [2, 1] is ne([1, 2]) }}",
+        json::object(), "True,True");
+
+    test_template(t, "equality tests in selectattr",
+        "{{ rows|selectattr('key', 'equalto', 1)|map(attribute='name')|join(',') }}",
+        {{"rows", json::array({json{{"key", "1"}, {"name", "text"}},
+                               json{{"key", true}, {"name", "yes"}},
+                               json{{"key", 1.0}, {"name", "float"}}})}},
+        "yes,float");
+
     test_template(t, "is not equalto",
         "{{ 'yes' if 3 is not equalto 4 }}",
         json::object(),

@@ -176,7 +176,13 @@ static value test_type_fn(const func_args & args) {
 template<value_compare_op op>
 static value test_compare_fn(const func_args & args) {
     args.ensure_count(2, 2);
-    return mk_val<value_bool>(value_compare(args.get_pos(0), args.get_pos(1), op));
+    const auto a = args.get_pos(0);
+    const auto b = args.get_pos(1);
+    if constexpr (op == value_compare_op::eq || op == value_compare_op::ne) {
+        const bool equal = *a == *b;
+        return mk_val<value_bool>(op == value_compare_op::eq ? equal : !equal);
+    }
+    return mk_val<value_bool>(value_compare(a, b, op));
 }
 
 static void append_codepoint_as_ascii_json_escape(std::string & out, uint32_t codepoint) {
