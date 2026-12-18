@@ -933,7 +933,13 @@ static struct random_gguf_context_result get_random_gguf_context(ggml_backend_t 
             case GGUF_TYPE_STRING:  gguf_set_val_str (gguf_ctx, key.c_str(), std::to_string(rng()).c_str()); break;
             case GGUF_TYPE_UINT64:  gguf_set_val_u64 (gguf_ctx, key.c_str(), rng());                         break;
             case GGUF_TYPE_INT64:   gguf_set_val_i64 (gguf_ctx, key.c_str(), rng()             - (1 << 30)); break;
-            case GGUF_TYPE_FLOAT64: gguf_set_val_f32 (gguf_ctx, key.c_str(), rng() % 1024      - 512);       break;
+            case GGUF_TYPE_FLOAT64: {
+                const double value = std::nextafter(1.0 + (rng() % 1024), 0.0);
+                gguf_set_val_f64(gguf_ctx, key.c_str(), value);
+                const int64_t id = gguf_find_key(gguf_ctx, key.c_str());
+                GGML_ASSERT(id >= 0 && gguf_get_kv_type(gguf_ctx, id) == type);
+                GGML_ASSERT(gguf_get_val_f64(gguf_ctx, id) == value);
+            } break;
             case GGUF_TYPE_ARRAY: {
                 const enum gguf_type type_arr = gguf_type(rng() % GGUF_TYPE_COUNT);
                 const uint64_t ne = rng() % 1024;
