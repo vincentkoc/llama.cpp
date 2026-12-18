@@ -864,52 +864,6 @@ static void test_dist_and_cpu(const test_params & params) {
     printf("backend dist & cpu sampling test PASSED\n");
 }
 
-static void test_logit_bias(const test_params & params) {
-    const auto * model = params.model.get();
-    const auto * vocab = llama_model_get_vocab(model);
-
-    const int seq_id = 0;
-
-    std::vector<llama_logit_bias> logit_bias;
-
-    // Get the token for the piece "World".
-    const std::string piece = "World";
-    std::vector<llama_token> tokens(16);
-    llama_tokenize(vocab, piece.c_str(), piece.size(), tokens.data(), tokens.size(), false, false);
-
-    llama_token bias_token = tokens[0];
-    // TODO: biasing too much here makes the Vulkan sampling fail - should be investigated further
-    //       https://github.com/ggml-org/llama.cpp/actions/runs/20894267644/job/60030252675?pr=18753#step:3:23350
-    //logit_bias.push_back({ bias_token, +100.0f });
-    logit_bias.push_back({ bias_token, +10.0f });
-
-    printf("biasing token piece '%s' -> token id %d\n", piece.c_str(), bias_token);
-
-    struct llama_sampler_chain_params backend_chain_params = llama_sampler_chain_default_params();
-    llama_sampler_ptr backend_sampler_chain(llama_sampler_chain_init(backend_chain_params));
-    llama_sampler_chain_add(backend_sampler_chain.get(), llama_sampler_init_logit_bias(
-                llama_vocab_n_tokens(vocab),
-                logit_bias.size(),
-                logit_bias.data()));
-    llama_sampler_chain_add(backend_sampler_chain.get(), llama_sampler_init_dist(88));
-
-    std::vector<llama_sampler_seq_config> backend_sampler_configs = {
-        { seq_id, backend_sampler_chain.get() },
-    };
-
-    test_context test_ctx(params, backend_sampler_configs);
-
-    if (!test_ctx.decode({{seq_id, "Hello"}})) {
-        GGML_ASSERT(false && "Failed to decode token");
-    }
-
-    llama_token backend_token = llama_get_sampled_token_ith(test_ctx.ctx.get(), test_ctx.idx_for_seq(seq_id));
-    printf("sampled token = %d, expected = %d\n", backend_token, bias_token);
-    GGML_ASSERT(backend_token == bias_token);
-
-    printf("backend logit bias sampling test PASSED\n");
-}
-
 static void accept_prompt(llama_sampler * smpl, const llama_vocab * vocab, const std::string & prompt) {
     const llama_token bos = llama_vocab_bos(vocab);
     if (bos != LLAMA_TOKEN_NULL) {
@@ -941,6 +895,55 @@ static std::vector<float> decode_raw_logits(const test_params & params, const st
     float * logits = llama_get_logits_ith(ctx.ctx.get(), ctx.idx_for_seq(seq_id));
     GGML_ASSERT(logits != nullptr);
     return std::vector<float>(logits, logits + n_vocab);
+}
+
+static void test_logit_bias(const test_params & params) {
+    const int seq_id = 0;
+    const uint32_t seed = 88;
+    const std::string prompt = "Hello";
+    auto expected = decode_raw_logits(params, prompt);
+    const auto * vocab = llama_model_get_vocab(params.model.get());
+    const auto tokens = common_tokenize(vocab, "World", false);
+    GGML_ASSERT(!tokens.empty());
+    const llama_logit_bias bias = { tokens.front(), 10.0f };
+    expected.at(bias.token) += bias.bias;
+
+    llama_sampler_ptr chain(llama_sampler_chain_init(llama_sampler_chain_default_params()));
+    llama_sampler_chain_add(chain.get(), llama_sampler_init_logit_bias(llama_vocab_n_tokens(vocab), 1, &bias));
+    llama_sampler_chain_add(chain.get(), llama_sampler_init_dist(seed));
+
+    std::vector<llama_sampler_seq_config> configs = {{ seq_id, chain.get() }};
+    test_context ctx(params, configs);
+    GGML_ASSERT(ctx.decode({{ seq_id, prompt }}));
+    const int32_t idx = ctx.idx_for_seq(seq_id);
+    const llama_token sampled = llama_get_sampled_token_ith(ctx.ctx.get(), idx);
+    const float * logits = llama_get_sampled_logits_ith(ctx.ctx.get(), idx);
+    const float * probs = llama_get_sampled_probs_ith(ctx.ctx.get(), idx);
+    GGML_ASSERT(sampled >= 0 && (size_t) sampled < expected.size());
+    GGML_ASSERT(logits && llama_get_sampled_logits_count_ith(ctx.ctx.get(), idx) == expected.size());
+    GGML_ASSERT(probs && llama_get_sampled_probs_count_ith(ctx.ctx.get(), idx) == expected.size());
+    GGML_ASSERT(probs[sampled] > 0.0f);
+
+    const float max_logit = *std::max_element(expected.begin(), expected.end());
+    double total = 0.0;
+    double before = 0.0;
+    double through = 0.0;
+    for (size_t i = 0; i < expected.size(); ++i) {
+        const float tolerance = 1e-4f * std::max(1.0f, std::fabs(expected[i]));
+        GGML_ASSERT(logits[i] == expected[i] || (std::isfinite(expected[i]) && std::fabs(logits[i] - expected[i]) <= tolerance));
+        const double weight = std::exp(double(expected[i]) - max_logit);
+        if (i == (size_t) sampled) {
+            before = total;
+            through = total + weight;
+        }
+        total += weight;
+    }
+
+    std::mt19937 rng(seed);
+    const float draw = std::uniform_real_distribution<double>(0.0, 1.0)(rng);
+    GGML_ASSERT(through > before);
+    GGML_ASSERT(draw >= before / total - 1e-4 && draw <= through / total + 1e-4);
+    printf("backend logit bias sampling test PASSED\n");
 }
 
 static std::vector<llama_token_data> apply_cpu_sampler(
