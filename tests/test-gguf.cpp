@@ -1468,6 +1468,27 @@ static void test_copy_binary_strings() {
     gguf_free(copy);
 }
 
+static void test_callback_metadata() {
+    gguf_context * writer = gguf_init_empty();
+    const uint16_t words[] = { 257, 1024 };
+    gguf_set_val_u32(writer, "scalar", 17);
+    gguf_set_arr_data(writer, "array", GGUF_TYPE_UINT16, words, 2);
+    std::vector<int8_t> image;
+    gguf_write_to_buf(writer, image, true);
+    gguf_free(writer);
+
+    callback_reader_data reader = { reinterpret_cast<const uint8_t *>(image.data()), image.size() };
+    for (size_t chunk : { size_t(0), size_t(1), size_t(3) }) {
+        gguf_context * ctx = gguf_init_from_callback(read_buffer_callback, &reader, chunk, image.size(), {true, nullptr});
+        GGML_ASSERT(ctx && gguf_get_n_kv(ctx) == 2);
+        GGML_ASSERT(gguf_get_kv_type(ctx, 0) == GGUF_TYPE_UINT32 && gguf_get_val_u32(ctx, 0) == 17);
+        GGML_ASSERT(gguf_get_arr_type(ctx, 1) == GGUF_TYPE_UINT16 && gguf_get_arr_n(ctx, 1) == 2);
+        GGML_ASSERT(memcmp(gguf_get_arr_data(ctx, 1), words, sizeof(words)) == 0);
+        gguf_free(ctx);
+    }
+    GGML_ASSERT(!gguf_init_from_callback(read_buffer_callback, &reader, 3, 0, {true, nullptr}));
+}
+
 static void test_writer_alignment() {
     ggml_context * tensors = ggml_init({4096, nullptr, false});
     gguf_context * writer = gguf_init_empty();
@@ -1595,6 +1616,7 @@ int main(int argc, char ** argv) {
 
     test_large_row_size();
     test_copy_binary_strings();
+    test_callback_metadata();
     test_writer_alignment();
     test_empty_tensor_shapes({1}, false);
     test_empty_tensor_shapes({0, 1, 2, 3}, true);

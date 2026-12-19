@@ -555,7 +555,7 @@ static struct gguf_context * gguf_init_from_reader(const struct gguf_reader & gr
 
         for (int64_t i = 0; ok && i < n_kv; ++i) {
             std::string key;
-            gguf_type   type     = gguf_type(-1);
+            gguf_type   type;
             bool        is_array = false;
             uint64_t    n        = 1;
 
@@ -580,7 +580,10 @@ static struct gguf_context * gguf_init_from_reader(const struct gguf_reader & gr
                 break;
             }
 
-            ok = ok && gr.read(type);
+            ok = gr.read(type);
+            if (!ok) {
+                break;
+            }
             if (type == GGUF_TYPE_ARRAY) {
                 is_array = true;
                 ok = ok && gr.read(type);
