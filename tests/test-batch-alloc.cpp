@@ -354,6 +354,36 @@ static void test_content_types(testing & t) {
         t.assert_equal(3, ub.token[0]);
     });
 
+    t.test("state_embeddings_follow_token_indices", [&](testing & t) {
+        llama_batch_ext batch(2, 2, 2, 1, nullptr, 8, 1, /*n_embd_state*/ 2);
+        for (llama_pos i = 0; i < 2; ++i) {
+            if (!t.assert_equal(i, llama_batch_ext_add_token(&batch, 0, i + 1)) ||
+                !t.assert_true(llama_batch_ext_set_pos(&batch, i, &i))) {
+                return;
+            }
+        }
+
+        const float first[]  = { 1.0f, 2.0f };
+        const float second[] = { 3.0f, 4.0f };
+        if (!t.assert_true(llama_batch_ext_set_embd_state(&batch, 1, { second, 1, 2 })) ||
+            !t.assert_true(llama_batch_ext_set_embd_state(&batch, 0, { first,  1, 2 }))) {
+            return;
+        }
+
+        llama_batch_allocr ba(1);
+        if (!t.assert_true(ba.init(batch, vocab, true))) {
+            return;
+        }
+        const llama_ubatch ub = ba.split_simple(2);
+        if (!t.assert_equal(2u, ub.n_tokens) || !t.assert_true(ub.embd_state != nullptr)) {
+            return;
+        }
+        t.assert_equal(first[0],  ub.embd_state[0]);
+        t.assert_equal(first[1],  ub.embd_state[1]);
+        t.assert_equal(second[0], ub.embd_state[2]);
+        t.assert_equal(second[1], ub.embd_state[3]);
+    });
+
     t.test("rejects_mixed_content_types", [&](testing & t) {
         batch_builder bb(2, nullptr, 4, 1, /*n_vocab*/ 10);
 

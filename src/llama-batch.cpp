@@ -147,7 +147,11 @@ bool llama_batch_allocr::init(
     }
 
     if (has_state) {
-        state_vec = batch_inp.state;
+        state_vec.reserve(batch_inp.state.size());
+        for (const auto & token : batch_inp.tokens) {
+            const float * row = batch_inp.state.data() + token.state_off;
+            state_vec.insert(state_vec.end(), row, row + n_embd_state);
+        }
     }
 
     if (has_row) {
@@ -1204,11 +1208,12 @@ llama_batch_ext::llama_batch_ext(
         llama_seq_id n_seq_max,
         llama_memory_i * mem,
         llama_token n_vocab,
-        size_t n_pos_per_embd) :
+        size_t n_pos_per_embd,
+        size_t n_embd_state) :
         n_tokens_max(n_tokens_max),
         n_embd_inp(n_embd_inp),
         n_embd_inp_enc(n_embd_inp_enc),
-        n_embd_state(0),
+        n_embd_state(n_embd_state),
         n_seq_max(n_seq_max),
         mem(mem),
         n_vocab(n_vocab),
