@@ -134,16 +134,16 @@ bool llama_batch_allocr::init(
         }
     }
 
-    if (mixed) {
-        embd_vec.assign((size_t) n_tok*n_embd, 0.0f);
-        for (int32_t i = 0; i < n_tok; ++i) {
-            if (is_embd_vec[i]) {
-                const float * src = batch_inp.embd.data() + batch_inp.tokens[i].embd_off;
-                std::copy(src, src + n_embd, embd_vec.data() + (size_t) i*n_embd);
+    if (has_embd) {
+        embd_vec.reserve((size_t) n_tok*n_embd);
+        for (const auto & token : batch_inp.tokens) {
+            if (token.has_embd) {
+                const float * row = batch_inp.embd.data() + token.embd_off;
+                embd_vec.insert(embd_vec.end(), row, row + n_embd);
+            } else {
+                embd_vec.insert(embd_vec.end(), n_embd, 0.0f);
             }
         }
-    } else if (has_embd) {
-        embd_vec = batch_inp.embd;
     }
 
     if (has_state) {

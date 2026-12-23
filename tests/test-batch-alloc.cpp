@@ -354,6 +354,42 @@ static void test_content_types(testing & t) {
         t.assert_equal(3, ub.token[0]);
     });
 
+    t.test("embedding_rows_follow_token_indices", [&](testing & t) {
+        for (const bool with_ids : { false, true }) {
+            batch_builder bb(2, nullptr, 1, 1, 8);
+            for (llama_pos i = 0; i < 3; ++i) {
+                const int32_t idx = with_ids ? llama_batch_ext_add_token(&bb.b, 0, i + 1) : llama_batch_ext_add(&bb.b, 0);
+                if (!t.assert_equal(i, idx) || !t.assert_true(llama_batch_ext_set_pos(&bb.b, idx, &i))) {
+                    return;
+                }
+            }
+
+            for (const int32_t idx : { 2, 0, 1 }) {
+                const auto row = bb.row(idx, bb.n_embd);
+                if (!t.assert_true(llama_batch_ext_set_embd_token(&bb.b, idx, { row.data(), 1, bb.n_embd }))) {
+                    return;
+                }
+            }
+
+            llama_batch_allocr ba(1);
+            if (!t.assert_true(ba.init(bb.b, vocab, true))) {
+                return;
+            }
+            for (int32_t idx = 0; idx < 3; ++idx) {
+                const auto ub = ba.split_simple(1);
+                if (!t.assert_equal(1u, ub.n_tokens) || !t.assert_true(ub.embd != nullptr)) {
+                    return;
+                }
+                const auto expected = bb.row(idx, bb.n_embd);
+                t.assert_equal(expected[0], ub.embd[0]);
+                t.assert_equal(expected[1], ub.embd[1]);
+                if (with_ids && t.assert_true(ub.token != nullptr)) {
+                    t.assert_equal(idx + 1, ub.token[0]);
+                }
+            }
+        }
+    });
+
     t.test("state_embeddings_follow_token_indices", [&](testing & t) {
         llama_batch_ext batch(2, 2, 2, 1, nullptr, 8, 1, /*n_embd_state*/ 2);
         for (llama_pos i = 0; i < 2; ++i) {
