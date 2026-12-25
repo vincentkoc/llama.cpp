@@ -3,6 +3,7 @@
 #include "llama-cpp.h"
 
 #include <initializer_list>
+#include <iterator>
 
 static void check_aliases(size_t n_tokens, bool explicit_ids) {
     const char * tokens[] = {
@@ -36,8 +37,35 @@ static void check_aliases(size_t n_tokens, bool explicit_ids) {
     }
 }
 
+static void check_soprano_eos(bool explicit_eos) {
+    const char * tokens[] = { "<unk>", "<s>", "</s>", "a", "b", "ab", "x", "\n", " ", "<0x0A>" };
+    const char * merges[] = { "a b" };
+
+    gguf_context_ptr metadata(gguf_init_empty());
+    gguf_set_val_str(metadata.get(), "general.architecture", "llama");
+    gguf_set_val_str(metadata.get(), "tokenizer.ggml.model", "gpt2");
+    gguf_set_val_str(metadata.get(), "tokenizer.ggml.pre", "soprano");
+    gguf_set_arr_str(metadata.get(), "tokenizer.ggml.tokens", tokens, std::size(tokens));
+    gguf_set_arr_str(metadata.get(), "tokenizer.ggml.merges", merges, std::size(merges));
+    if (explicit_eos) {
+        gguf_set_val_u32(metadata.get(), "tokenizer.ggml.eos_token_id", 6);
+    }
+
+    auto params = llama_model_default_params();
+    params.vocab_only = true;
+    llama_model_ptr model(llama_model_init_from_user(metadata.get(), nullptr, nullptr, params));
+    GGML_ASSERT(model);
+    const llama_vocab * vocab = llama_model_get_vocab(model.get());
+    GGML_ASSERT(llama_vocab_eos(vocab) == (explicit_eos ? 6 : LLAMA_TOKEN_NULL));
+    GGML_ASSERT(!llama_vocab_is_eog(vocab, LLAMA_TOKEN_NULL));
+    GGML_ASSERT(llama_vocab_is_eog(vocab, 2));
+    GGML_ASSERT(llama_vocab_is_eog(vocab, 6) == explicit_eos);
+}
+
 int main() {
     llama_backend_init();
+    check_soprano_eos(false);
+    check_soprano_eos(true);
     for (size_t n_tokens : {10, 13}) {
         check_aliases(n_tokens, false);
         check_aliases(n_tokens, true);

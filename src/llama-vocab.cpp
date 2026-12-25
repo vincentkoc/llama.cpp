@@ -3305,7 +3305,7 @@ void llama_vocab::impl::load(llama_model_loader & ml, const LLM_KV & kv) {
             }
         }
 
-        if (pre_type == LLAMA_VOCAB_PRE_TYPE_SOPRANO) {
+        if (pre_type == LLAMA_VOCAB_PRE_TYPE_SOPRANO && special_eos_id != LLAMA_TOKEN_NULL) {
             special_eog_ids.insert(special_eos_id);
         }
 
