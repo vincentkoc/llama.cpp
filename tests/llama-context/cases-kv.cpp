@@ -1092,7 +1092,14 @@ struct case_state_restore_fragmented : ctx_test {
 
         // clearing seq 1 leaves holes where its cells were - no contiguous block large enough
         // for the seq 1 state is left in the cache
-        llama_memory_seq_rm(llama_get_memory(ctx.get()), 1, -1, -1);
+        llama_memory_t mem = llama_get_memory(ctx.get());
+        CTX_REQUIRE(llama_memory_seq_rm(mem, 1, -1, -1), "failed to remove seq 1");
+        CTX_REQUIRE(llama_memory_seq_pos_min(mem, 1) == -1 && llama_memory_seq_pos_max(mem, 1) == -1, "seq 1 still has positions after removal");
+        llama_memory_t keep = llama_get_memory(ctx_keep.get());
+        for (llama_seq_id id : {0, 2}) {
+            CTX_REQUIRE(llama_memory_seq_pos_min(mem, id) == llama_memory_seq_pos_min(keep, id) &&
+                        llama_memory_seq_pos_max(mem, id) == llama_memory_seq_pos_max(keep, id), "removing seq 1 changed another sequence's position range");
+        }
 
         if (!set_seq_state(ctx.get(), 1, LLAMA_STATE_SEQ_FLAGS_NONE, state_before)) {
             TLOG_ERR("%s: failed to restore the seq state into a fragmented cache\n", __func__);
