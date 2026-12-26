@@ -80,6 +80,7 @@ struct case_prompt_checkpoint : ctx_test {
             for (bool fail : { false, true }) {
                 auto ctx = mr.ctx({});
                 CTX_REQUIRE(ctx, "missing context");
+                const bool has_memory = llama_get_memory(ctx.get()) != nullptr;
                 int n_past = 0;
                 llama_tokens tokens = { mr.tokens.front(), mr.tokens.back() };
                 CTX_REQUIRE(common_prompt_batch_decode(ctx.get(), tokens, 2, n_past, 2, {}, false), "prefill failed");
@@ -97,7 +98,8 @@ struct case_prompt_checkpoint : ctx_test {
                 CTX_REQUIRE(n_past == 2 + n_new - int(fail), "unexpected number of tokens decoded");
                 if (!fail) {
                     CTX_REQUIRE(loaded && count == tokens.size() && restored == tokens, "saved prompt does not match");
-                    CTX_REQUIRE(llama_memory_seq_pos_max(llama_get_memory(ctx.get()), 0) == n_past - 2, "saved state includes the last token or misses part of the prefix");
+                    const llama_pos expected_max = has_memory ? n_past - 2 : -1;
+                    CTX_REQUIRE(llama_memory_seq_pos_max(llama_get_memory(ctx.get()), 0) == expected_max, "unexpected last position in saved state");
                 }
             }
         }
