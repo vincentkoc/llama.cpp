@@ -102,6 +102,17 @@ class LlamaModel(TextModel):
             norm_before_fc = eagle3_raw_config.get("norm_before_fc", False)
             logger.info(f"EAGLE-3: norm_before_fc = {norm_before_fc}")
             self.gguf_writer.add_norm_before_fc(norm_before_fc)
+        elif (self.hf_arch in ("LlamaForCausalLM", "LLaMAForCausalLM") and self.hparams.get("tie_word_embeddings")
+              and "lm_head.weight" in self.model_tensors and not self.hparams.get("quantization_config")
+              and not (self.dir_model / "hf_quant_config.json").is_file()):
+            # A tied checkpoint can store only the output head. GGUF requires the input embedding.
+            embedding = self.format_tensor_name(gguf.MODEL_TENSOR.TOKEN_EMBD)
+            if not any((key.startswith("lm_head.") and key != "lm_head.weight") or
+                       self.tensor_map.get_name(key, try_suffixes=(".weight",)) == embedding for key in self.model_tensors):
+                self.model_tensors = {
+                    "model.embed_tokens.weight" if key == "lm_head.weight" else key: tensor
+                    for key, tensor in self.model_tensors.items()
+                }
 
     def set_vocab(self):
         # eagle3: use tokenizer from target model if provided
